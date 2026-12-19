@@ -4,7 +4,6 @@
  * ИСПРАВЛЕНО:
  *   Полная перерисовка всех видимых тайлов каждый кадр. Убрана оптимизация
  *   "только изменённые", которая оставляла артефакты при движении камеры.
- *   Теперь каждый кадр гарантированно рисует всю видимую область с нуля.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   Файл кладётся в src/graphics/. Вторая половина — tilemap_part2.c.
@@ -29,9 +28,16 @@ static const unsigned int TILE_COLORS[TILE_COUNT] = {
     0xFF423A3Au  /* TILE_WALL */
 };
 
+static int g_ready = 0;
+
 void tilemap_system_init(void)
 {
-    /* Статические данные, инициализация не требуется. */
+    g_ready = 1;
+}
+
+int tilemap_system_ready(void)
+{
+    return g_ready;
 }
 
 void tilemap_init(TileMap *map, int w, int h)
@@ -128,10 +134,8 @@ static void draw_diamond(int tile_id, int sx, int sy)
     dark = renderer_mix(base, 0xFF000000u, 50);
     lite = renderer_mix(base, 0xFFFFFFFFu, 25);
 
-    /* Тень под тайлом */
     renderer_rect((float)(sx - 15), (float)(sy + 4), 30.0f, 4.0f, 0x40000000u);
 
-    /* Ромб: 8 горизонтальных полос, верх светлее, низ темнее */
     for (i = 0; i < 8; i++) {
         float y = (float)(sy - 7 + i);
         float w = (float)(30 - i * 2);
@@ -143,11 +147,9 @@ static void draw_diamond(int tile_id, int sx, int sy)
         renderer_rect(x, y, w, 1.0f, c);
     }
 
-    /* Обводка сверху и снизу */
     renderer_rect((float)(sx - 15), (float)(sy - 7), 30.0f, 1.0f, dark);
     renderer_rect((float)(sx - 15), (float)(sy + 7), 30.0f, 1.0f, dark);
 
-    /* Стены: дополнительная высота */
     if (tile_id == TILE_WALL) {
         int h = 12;
         for (i = 0; i < h; i++) {
@@ -157,7 +159,6 @@ static void draw_diamond(int tile_id, int sx, int sy)
         renderer_rect((float)(sx - 15), (float)(sy - 7 - h), 30.0f, 2.0f, lite);
     }
 
-    /* Цветы: жёлтые точки */
     if (tile_id == TILE_FLOWER) {
         int n = ((sx * 7 + sy * 13) & 3);
         if (n == 0) {
@@ -180,9 +181,6 @@ void tilemap_render(const TileMap *map, int cam_x, int cam_y)
 
     if (map == NULL) { return; }
 
-    /* ПОЛНАЯ ПЕРЕРИСОВКА: каждый кадр рисуем все видимые тайлы.
-     * Никаких кэшей "изменённых" — это гарантирует отсутствие артефактов
-     * при движении камеры. */
     for (y = 0; y < map->h; y++) {
         for (x = 0; x < map->w; x++) {
             tile = map->tiles[y * map->w + x];
