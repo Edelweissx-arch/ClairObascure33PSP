@@ -1,13 +1,15 @@
 /* ============================================================================
  * world_map.c — исследование мира, переходы, энкаунтеры, видимые враги.
  *
- * ЧТО ДЕЛАЕТ:
- *   Генерирует изометрическую карту узла, водит героя, следит камерой.
- *   ДОБАВЛЕНО: бродячие невроны (world_map_part2.c) — столкновение с ними
- *   запускает бой с их шаблоном. Кнопки L и R по-прежнему работают.
+ * ИСПРАВЛЕНО:
+ *   - Камера округляется до целого пикселя и «досхлопывается» до цели,
+ *     чтобы карта не рябила субпиксельной дрожью.
+ *   - Видимые невроны и указатели за камерой — из world_map_part2.c.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   Файл кладётся в src/world/. Обязателен также world_map_part2.c.
+ *   SELECT карта, CROSS говорить/красить, SQUARE кисть, TRIANGLE герой,
+ *   L стычка, R босс, START меню, CIRCLE титул.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -226,6 +228,8 @@ static void world_update_walk(void)
     float speed = 0.07f;
     float nx;
     float ny;
+    float target_x;
+    float target_y;
     int moving = 0;
     int tx;
     int ty;
@@ -272,8 +276,13 @@ static void world_update_walk(void)
 
     sprite_instance_update(&g_hero, moving);
     tilemap_world_to_screen(&g_map, g_hero.x, g_hero.y, 0.0f, &sx, &sy);
-    g_cam_x += ((float)(240 - sx) - g_cam_x) * 0.12f;
-    g_cam_y += ((float)(150 - sy) - g_cam_y) * 0.12f;
+
+    target_x = (float)(240 - sx);
+    target_y = (float)(150 - sy);
+    g_cam_x += (target_x - g_cam_x) * 0.12f;
+    g_cam_y += (target_y - g_cam_y) * 0.12f;
+    if (g_cam_x > -0.02f && g_cam_x < 0.02f) { g_cam_x = 0.0f; }
+    if (g_cam_y > -0.02f && g_cam_y < 0.02f) { g_cam_y = 0.0f; }
 
     world_foes_update(&g_map, g_hero.x, g_hero.y, &foe_tid);
     if (foe_tid >= 0) {
@@ -349,8 +358,8 @@ void world_map_render(void)
     const WorldNode *n = world_map_node(g_node);
     int sx;
     int sy;
-    int camx = (int)g_cam_x;
-    int camy = (int)g_cam_y;
+    int camx = (int)(g_cam_x + 0.5f);
+    int camy = (int)(g_cam_y + 0.5f);
     int tx = (int)(g_hero.x + 0.5f);
     int ty = (int)(g_hero.y + 0.5f);
     int near_npc = npc_find_near(g_node, tx, ty);
