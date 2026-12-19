@@ -1,12 +1,12 @@
 /* ============================================================================
- * menu.c — логика меню. ОБНОВЛЕНО: сохранение и загрузка.
+ * menu.c — логика меню: партия, инвентарь, сохранения, опции.
  *
  * ЧТО ДЕЛАЕТ:
- *   Восемь пунктов главного меню, страницы партии, инвентаря, сохранения,
- *   загрузки и опций. Предметы применяются к партии на привале.
+ *   Восемь пунктов главного меню. Строит превью-партию, применяет предметы,
+ *   меняет громкость, сложность и кнопку подтверждения.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Заменить прежний файл этим целиком. Отрисовка — menu_part2.c.
+ *   Файл кладётся в src/ui/. Отрисовка — в menu_part2.c. Оба обязательны.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -30,6 +30,13 @@ static int g_party_level = -1;
 static int g_opt_music = 200;
 static int g_opt_sfx = 230;
 static int g_opt_master = 255;
+
+static int clamp_vol(int v)
+{
+    if (v < 0) { return 0; }
+    if (v > 255) { return 255; }
+    return v;
+}
 
 void menu_message(const char *text)
 {
@@ -210,8 +217,11 @@ static void menu_update_slot(int loading)
                 menu_message(save_system_status());
             }
         } else {
-            menu_message(save_system_save(g_menu.cursor_slot)
-                         ? "EXPEDITION RECORDED" : "WRITE FAILED");
+            if (save_system_save(g_menu.cursor_slot)) {
+                menu_message("EXPEDITION RECORDED");
+            } else {
+                menu_message("WRITE FAILED");
+            }
         }
     }
     if (input_pressed(PSP_CTRL_SQUARE)) {
@@ -231,21 +241,17 @@ static void menu_adjust_option(int dir)
 
     switch (g_menu.cursor_options) {
         case OPT_MUSIC:
-            g_opt_music = math_clamp_range(g_opt_music + dir * step);
+            g_opt_music = clamp_vol(g_opt_music + dir * step);
             audio_set_music_volume(g_opt_music);
             hud_notify("MUSIC VOLUME", 60);
             break;
         case OPT_SFX:
-            g_opt_sfx += dir * step;
-            if (g_opt_sfx < 0) { g_opt_sfx = 0; }
-            if (g_opt_sfx > 255) { g_opt_sfx = 255; }
+            g_opt_sfx = clamp_vol(g_opt_sfx + dir * step);
             audio_set_sfx_volume(g_opt_sfx);
             hud_notify("EFFECT VOLUME", 60);
             break;
         case OPT_MASTER:
-            g_opt_master += dir * step;
-            if (g_opt_master < 0) { g_opt_master = 0; }
-            if (g_opt_master > 255) { g_opt_master = 255; }
+            g_opt_master = clamp_vol(g_opt_master + dir * step);
             audio_set_master_volume(g_opt_master);
             hud_notify("MASTER VOLUME", 60);
             break;
@@ -305,12 +311,12 @@ void menu_scene_update(void)
     if (g_menu.msg_timer > 0) { g_menu.msg_timer--; }
 
     switch (g_menu.page) {
-        case MENU_MAIN:    menu_update_main();          break;
-        case MENU_PARTY:   menu_update_party();         break;
-        case MENU_ITEMS:   menu_update_items();         break;
-        case MENU_SAVE:    menu_update_slot(0);         break;
-        case MENU_LOAD:    menu_update_slot(1);         break;
-        case MENU_OPTIONS: menu_update_options();       break;
+        case MENU_MAIN:    menu_update_main();    break;
+        case MENU_PARTY:   menu_update_party();   break;
+        case MENU_ITEMS:   menu_update_items();   break;
+        case MENU_SAVE:    menu_update_slot(0);   break;
+        case MENU_LOAD:    menu_update_slot(1);   break;
+        case MENU_OPTIONS: menu_update_options(); break;
         default: g_menu.page = MENU_MAIN; break;
     }
 }
