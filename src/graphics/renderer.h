@@ -1,10 +1,9 @@
 /* ============================================================================
  * renderer.h — интерфейс рендерера PSP GU.
  *
- * ЧТО ТУТ:
- *   Константы экрана и раскладка видеопамяти (2 МБ), структура вершины,
- *   примитивы (прямоугольник, градиент, линия, рамка), текстурированные
- *   квады, загрузка изображений в VRAM, текстовый вывод и экранные эффекты.
+ * КРИТИЧЕСКОЕ: RENDER_LIST_SIZE увеличен до 262144 слов (1 МБ).
+ *   Раньше 32 КБ не хватало на кадр с текстом, GE читал за пределами
+ *   листа — отсюда мусор на экране и краш при входе в мир.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   renderer_init() один раз. Каждый кадр:
@@ -19,10 +18,9 @@
 #define SCREEN_H            272
 #define RENDER_BUF_WIDTH    512
 
-#define RENDER_LIST_SIZE    8192
-#define RENDER_MAX_VERTS    4096
+#define RENDER_LIST_SIZE    262144
+#define RENDER_MAX_VERTS    8192
 
-/* Раскладка VRAM: два цветовых буфера 5650, буфер глубины, три атласа. */
 #define VRAM_DRAW_OFFSET    0
 #define VRAM_DISP_OFFSET    (512 * 272 * 2)
 #define VRAM_DEPTH_OFFSET   (512 * 272 * 4)
@@ -84,7 +82,6 @@ void renderer_petals_reset(void);
 void renderer_petals_update(void);
 void renderer_petals_draw(void);
 
-/* Текстовый вывод и эффекты реализованы в renderer_part2.c. */
 void renderer_text(int x, int y, int scale, unsigned int color, const char *s);
 void renderer_text_shadow(int x, int y, int scale,
                           unsigned int color, const char *s);
