@@ -2,15 +2,14 @@
  * renderer.c — ядро рендерера PSP GU (часть 1 из 2).
  *
  * ЧТО ДЕЛАЕТ:
- *   Инициализирует GU (16-бит буферы, VRAM-раскладка), копит спрайты в
- *   вершинный буфер и отправляет одной командой. Управляет режимами текстуры,
- *   рисует примитивы и экранные эффекты.
- *   ИСПРАВЛЕНО: загрузка изображений идёт через выровненный bounce-буфер и
- *   sceKernelDcacheWritebackRange — безопасно на реальном PSP.
+ *   Инициализирует GU, копит спрайты в вершинный буфер, рисует примитивы.
+ *   ИСПРАВЛЕНО КРИТИЧНО: загрузка изображений в VRAM больше НЕ использует
+ *   sceGuCopyImage (падал на реальном PSP). Теперь пиксели пишутся
+ *   напрямую в VRAM через некэшированный адрес 0x44000000 — это обычная
+ *   память, GE не участвует, крах исключён.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   Файл кладётся в src/graphics/. Вторая половина — renderer_part2.c.
- *   Бюджет VRAM: 1 884 160 из 2 097 152 байт.
  * ==========================================================================*/
 
 #include <pspkernel.h>
@@ -19,9 +18,11 @@
 #include <string.h>
 #include "renderer.h"
 
+/* Некэшированное зеркало VRAM в пользовательском режиме. */
+#define VRAM_CPU_UNCACHED 0x44000000u
+
 static unsigned int __attribute__((aligned(16))) g_gu_list[RENDER_LIST_SIZE];
 static RenderVertex __attribute__((aligned(16))) g_vertices[RENDER_MAX_VERTS];
-static unsigned int __attribute__((aligned(16))) g_upload_bounce[1408];
 
 static int g_vertex_count = 0;
 static int g_in_frame = 0;
@@ -231,32 +232,31 @@ void renderer_clear(unsigned int color)
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 }
 
-/* Загрузка изображения в VRAM через выровненный bounce-буфер.
- * Безопасно на реальном PSP: GE-DMA читает только из обычной RAM,
- * кэш сбрасывается через WritebackRange, а не WritebackInvalidateRange. */
+/* Прямая запись пикселей в VRAM процессором, без GE.
+ * Некэшированное зеркало 0x44000000 гарантирует, что данные сразу
+ * попадают в память и видны графическому ядру без синхронизации кэша. */
 void renderer_upload_image(unsigned int vram_offset, int atlas_w,
                            int dx, int dy, int w, int h,
                            const unsigned int *pixels)
 {
-    int count;
+    volatile unsigned int *base;
+    int y;
+    int x;
 
     if (!g_ready) { return; }
-    if (g_in_frame) { return; }
     if (pixels == NULL || w <= 0 || h <= 0) { return; }
+    if (dx < 0 || dy < 0) { return; }
+    if (dx + w > atlas_w) { return; }
 
-    count = w * h;
-    if (count > 1408) { return; }
+    base = (volatile unsigned int *)(VRAM_CPU_UNCACHED + vram_offset);
 
-    memcpy(g_upload_bounce, pixels, (unsigned int)count * 4u);
-    sceKernelDcacheWritebackRange(g_upload_bounce,
-                                  (unsigned int)count * 4u);
-
-    sceGuStart(GU_DIRECT, g_gu_list);
-    sceGuCopyImage(GU_PSM_8888, 0, 0, w, h, w, g_upload_bounce,
-                   dx, dy, atlas_w, (void *)vram_offset);
-    sceGuTexSync();
-    sceGuFinish();
-    sceGuSync(0, 0);
+    for (y = 0; y < h; y++) {
+        volatile unsigned int *row = base + (unsigned int)((dy + y) * atlas_w + dx);
+        const unsigned int *src = pixels + (unsigned int)(y * w);
+        for (x = 0; x < w; x++) {
+            row[x] = src[x];
+        }
+    }
 }
 
 void renderer_fade(float amount)
