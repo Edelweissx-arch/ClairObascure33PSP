@@ -10,6 +10,7 @@
  *   Файл кладётся в src/battle/. Вызывается из battle_system_part2.c.
  * ==========================================================================*/
 
+#include <stddef.h>
 #include "combatant.h"
 #include "battle_system.h"
 #include "../graphics/renderer.h"
