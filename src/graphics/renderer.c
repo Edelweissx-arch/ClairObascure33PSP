@@ -1,15 +1,17 @@
 /* ============================================================================
- * renderer.c — ядро рендерера PSP GU (часть 1 из 2).
+ * renderer.c — ядро рендерера PSP GU (часть 1 из 2). ФИНАЛЬНАЯ ВЕРСИЯ.
  *
- * КРИТИЧЕСКОЕ ИСПРАВЛЕНИЕ ЦВЕТОВ:
- *   Все цветовые константы проекта записаны как 0xAARRGGBB, а GU требует
- *   0xAABBGGRR. Раньше из-за этого красный и синий были переставлены
- *   (синий фон становился оранжевым, индиго-подсветка — красной).
- *   Теперь конвертация делается централизованно в renderer_push() и
- *   renderer_clear(), поэтому ВСЕ константы во всех файлах стали верными.
+ * ИСПРАВЛЕНО:
+ *   1. Цвета: константы проекта 0xAARRGGBB конвертируются в GU 0xAABBGGRR
+ *      централизованно в renderer_push() и renderer_clear().
+ *   2. Загрузка в VRAM: прямая запись процессором (без sceGuCopyImage).
+ *   3. КРАХ ПРИ ПЕРВОЙ ТЕКСТУРЕ: sceGuTexImage() получал сырое смещение
+ *      VRAM вместо указателя. GE читал неотмапленную память -> bus error.
+ *      Теперь передаётся (VRAM_GPU_BASE + offset). Это чинит и вход в мир,
+ *      и возврат из меню по Circle, и бой.
  *
- * ТАКЖЕ: загрузка в VRAM идёт прямой записью процессора (без sceGuCopyImage),
- *   что убрало краш на реальном PSP.
+ * КАК ПОЛЬЗОВАТЬСЯ:
+ *   Файл кладётся в src/graphics/. Вторая половина — renderer_part2.c.
  * ==========================================================================*/
 
 #include <pspkernel.h>
@@ -18,7 +20,10 @@
 #include <string.h>
 #include "renderer.h"
 
+/* Некэшированное зеркало VRAM для записи процессором. */
 #define VRAM_CPU_UNCACHED 0x44000000u
+/* База VRAM для указателей, которые ждёт GE. */
+#define VRAM_GPU_BASE     0x04000000u
 
 static unsigned int __attribute__((aligned(16))) g_gu_list[RENDER_LIST_SIZE];
 static RenderVertex __attribute__((aligned(16))) g_vertices[RENDER_MAX_VERTS];
@@ -31,7 +36,6 @@ static int g_tex_w = SPRITE_ATLAS_W;
 static int g_tex_h = SPRITE_ATLAS_H;
 static int g_ready = 0;
 
-/* Внутренний формат цвета проекта: 0xAARRGGBB. */
 unsigned int renderer_rgba(int r, int g, int b, int a)
 {
     if (r < 0) { r = 0; }
@@ -46,7 +50,6 @@ unsigned int renderer_rgba(int r, int g, int b, int a)
            (((unsigned int)g) << 8) | ((unsigned int)b);
 }
 
-/* Перевод 0xAARRGGBB -> 0xAABBGGRR для GU. */
 static unsigned int to_gu(unsigned int c)
 {
     return (c & 0xFF00FF00u) |
@@ -107,7 +110,8 @@ static void renderer_apply_texture(void)
 {
     sceGuEnable(GU_TEXTURE_2D);
     sceGuTexMode(GU_PSM_8888, 0, 0, 0);
-    sceGuTexImage(0, g_tex_w, g_tex_h, g_tex_w, (void *)g_tex_offset);
+    sceGuTexImage(0, g_tex_w, g_tex_h, g_tex_w,
+                  (void *)(VRAM_GPU_BASE + g_tex_offset));
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
     sceGuTexFilter(GU_NEAREST, GU_NEAREST);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
