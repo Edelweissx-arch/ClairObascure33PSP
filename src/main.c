@@ -2,13 +2,20 @@
  * main.c — точка входа и главный цикл игры.
  *
  * ЧТО ДЕЛАЕТ:
- *   Регистрирует модуль, ставит обработчик исключений (чтобы краш на железе
- *   показывал текст, а не чёрный экран), поднимает все подсистемы в правильном
- *   порядке и крутит игровой цикл: ввод -> логика сцен -> отрисовка.
+ *   Регистрирует модуль, ставит обработчик исключений через
+ *   pspDebugInstallErrorHandler (правильное имя API в этом SDK).
+ *   При падении выводит на экран номер этапа, на котором произошёл крах, —
+ *   это позволяет точно найти виновника на реальном железе.
+ *   Затем поднимает подсистемы и крутит игровой цикл.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   Файл кладётся в src/main.c. Собирается командой make из корня проекта.
- *   Heap уменьшен до 16 МБ — пользовательский раздел PSP около 24 МБ.
+ *   Heap 16 МБ — пользовательский раздел PSP около 24 МБ.
+ *
+ * НОМЕРА ЭТАПОВ ДЛЯ ДИАГНОСТИКИ:
+ *   1 renderer   2 input   3 audio   4 save
+ *   5 game_state 6 scene_manager     7 главный цикл
+ *   8 первый кадр отрисован
  * ==========================================================================*/
 
 #include <pspkernel.h>
@@ -35,6 +42,30 @@ PSP_MAIN_THREAD_STACK_SIZE_KB(256);
 PSP_HEAP_SIZE_KB(16 * 1024);
 
 static volatile int g_exit_request = 0;
+static volatile int g_boot_stage = 0;
+static volatile int g_frames_drawn = 0;
+
+/* --- Экранное сообщение об исключении ------------------------------------- */
+
+static void crash_handler(void *regs)
+{
+    (void)regs;
+    pspDebugScreenInit();
+    pspDebugScreenPrintf("\n");
+    pspDebugScreenPrintf("  CLAIR OBSCUR PSP - EXCEPTION\n\n");
+    pspDebugScreenPrintf("  boot stage : %d\n", g_boot_stage);
+    pspDebugScreenPrintf("  frames     : %d\n", g_frames_drawn);
+    pspDebugScreenPrintf("\n");
+    pspDebugScreenPrintf("  1 renderer   2 input   3 audio\n");
+    pspDebugScreenPrintf("  4 save       5 state   6 scenes\n");
+    pspDebugScreenPrintf("  7 loop       8 first frame\n");
+    pspDebugScreenPrintf("\n");
+    pspDebugScreenPrintf("  Photograph this screen and report it.\n");
+    pspDebugScreenPrintf("  Press HOME to exit.\n");
+    while (1) {
+        sceKernelDelayThread(1000000);
+    }
+}
 
 /* --- Корректный выход по кнопке HOME -------------------------------------- */
 
@@ -73,26 +104,39 @@ int main(int argc, char *argv[])
 {
     (void)argc; (void)argv;
 
-    /* При падении покажет регистры и код исключения вместо чёрного экрана. */
-    pspDebugScreenInstallErrorHandler();
+    pspDebugInstallErrorHandler(crash_handler);
 
     setup_exit_callback();
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 
+    g_boot_stage = 1;
     renderer_init();
+
+    g_boot_stage = 2;
     input_handler_init();
+
+    g_boot_stage = 3;
     audio_manager_init();
+
+    g_boot_stage = 4;
     save_system_init();
+
+    g_boot_stage = 5;
     game_state_init();
+
+    g_boot_stage = 6;
     scene_manager_init();
 
+    g_boot_stage = 7;
     while (!g_exit_request) {
         input_handler_update();
         scene_manager_update();
         renderer_begin_frame();
         scene_manager_render();
         renderer_end_frame();
+        g_frames_drawn++;
+        if (g_frames_drawn == 1) { g_boot_stage = 8; }
     }
 
     audio_manager_shutdown();
