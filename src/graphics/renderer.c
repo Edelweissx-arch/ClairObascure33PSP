@@ -2,16 +2,15 @@
  * renderer.c — ядро рендерера PSP GU (часть 1 из 2).
  *
  * ЧТО ДЕЛАЕТ:
- *   Инициализирует GU: два цветовых буфера 16 бит (5650), буфер глубины,
- *   ножницы, блендинг. Копит спрайты в вершинном буфере в RAM и отправляет
- *   их одной командой sceGuDrawArray. Управляет режимами "текстура вкл/выкл",
- *   загружает изображения в VRAM, рисует примитивы и экранные эффекты.
+ *   Инициализирует GU (16-бит буферы, VRAM-раскладка), копит спрайты в
+ *   вершинный буфер и отправляет одной командой. Управляет режимами текстуры,
+ *   рисует примитивы и экранные эффекты.
+ *   ИСПРАВЛЕНО: загрузка изображений идёт через выровненный bounce-буфер и
+ *   sceKernelDcacheWritebackRange — безопасно на реальном PSP.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/graphics/. Вторая половина — renderer_part2.c
- *   (шрифт, текст, лепестки). Оба файла обязательны.
- *
- * БЮДЖЕТ VRAM: 1 884 160 байт из 2 097 152. Запас 212 992 байт.
+ *   Файл кладётся в src/graphics/. Вторая половина — renderer_part2.c.
+ *   Бюджет VRAM: 1 884 160 из 2 097 152 байт.
  * ==========================================================================*/
 
 #include <pspkernel.h>
@@ -22,6 +21,8 @@
 
 static unsigned int __attribute__((aligned(16))) g_gu_list[RENDER_LIST_SIZE];
 static RenderVertex __attribute__((aligned(16))) g_vertices[RENDER_MAX_VERTS];
+static unsigned int __attribute__((aligned(16))) g_upload_bounce[1408];
+
 static int g_vertex_count = 0;
 static int g_in_frame = 0;
 static int g_tex_active = 0;
@@ -66,10 +67,8 @@ unsigned int renderer_mix(unsigned int a, unsigned int b, int t)
 
 void renderer_flush(void)
 {
-    if (g_vertex_count <= 0) {
-        return;
-    }
-    sceKernelDcacheWritebackInvalidateRange(
+    if (g_vertex_count <= 0) { return; }
+    sceKernelDcacheWritebackRange(
         g_vertices, (unsigned int)(g_vertex_count * (int)sizeof(RenderVertex)));
     sceGuDrawArray(GU_SPRITES,
                    GU_TEXTURE_32BITF | GU_COLOR_8888 |
@@ -84,9 +83,7 @@ static void renderer_push(float x, float y, float w, float h,
 {
     RenderVertex *a;
     RenderVertex *b;
-    if (g_vertex_count + 2 > RENDER_MAX_VERTS) {
-        renderer_flush();
-    }
+    if (g_vertex_count + 2 > RENDER_MAX_VERTS) { renderer_flush(); }
     a = &g_vertices[g_vertex_count];
     b = &g_vertices[g_vertex_count + 1];
     a->u = u0; a->v = v0; a->color = color;
@@ -113,9 +110,7 @@ static void renderer_apply_texture(void)
 
 void renderer_texture_begin(unsigned int vram_offset, int w, int h)
 {
-    if (!g_ready || !g_in_frame) {
-        return;
-    }
+    if (!g_ready || !g_in_frame) { return; }
     renderer_flush();
     g_tex_offset = vram_offset;
     g_tex_w = w;
@@ -125,9 +120,7 @@ void renderer_texture_begin(unsigned int vram_offset, int w, int h)
 
 void renderer_texture_end(void)
 {
-    if (!g_ready || !g_in_frame) {
-        return;
-    }
+    if (!g_ready || !g_in_frame) { return; }
     renderer_flush();
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_ALPHA_TEST);
@@ -136,9 +129,7 @@ void renderer_texture_end(void)
 
 static void renderer_ensure_plain(void)
 {
-    if (g_tex_active) {
-        renderer_texture_end();
-    }
+    if (g_tex_active) { renderer_texture_end(); }
 }
 
 static void renderer_ensure_texture(void)
@@ -151,12 +142,8 @@ static void renderer_ensure_texture(void)
 
 void renderer_rect(float x, float y, float w, float h, unsigned int color)
 {
-    if (!g_ready || !g_in_frame) {
-        return;
-    }
-    if (w <= 0.0f || h <= 0.0f) {
-        return;
-    }
+    if (!g_ready || !g_in_frame) { return; }
+    if (w <= 0.0f || h <= 0.0f) { return; }
     renderer_ensure_plain();
     renderer_push(x, y, w, h, 0.0f, 0.0f, 1.0f, 1.0f, color);
 }
@@ -164,9 +151,7 @@ void renderer_rect(float x, float y, float w, float h, unsigned int color)
 void renderer_rect_outline(float x, float y, float w, float h,
                            float thickness, unsigned int color)
 {
-    if (thickness < 1.0f) {
-        thickness = 1.0f;
-    }
+    if (thickness < 1.0f) { thickness = 1.0f; }
     renderer_rect(x, y, w, thickness, color);
     renderer_rect(x, y + h - thickness, w, thickness, color);
     renderer_rect(x, y, thickness, h, color);
@@ -195,15 +180,9 @@ void renderer_line(float x0, float y0, float x1, float y1,
     float ady = (dy < 0.0f) ? -dy : dy;
     int steps = (int)((adx > ady) ? adx : ady);
     int i;
-    if (thickness < 1.0f) {
-        thickness = 1.0f;
-    }
-    if (steps < 1) {
-        steps = 1;
-    }
-    if (steps > 512) {
-        steps = 512;
-    }
+    if (thickness < 1.0f) { thickness = 1.0f; }
+    if (steps < 1) { steps = 1; }
+    if (steps > 512) { steps = 512; }
     for (i = 0; i <= steps; i++) {
         float t = (float)i / (float)steps;
         renderer_rect(x0 + dx * t, y0 + dy * t, thickness, thickness, color);
@@ -214,26 +193,19 @@ void renderer_textured_rect(float x, float y, float w, float h,
                             float u0, float v0, float u1, float v1,
                             unsigned int color, int flip_h)
 {
-    if (!g_ready || !g_in_frame) {
-        return;
-    }
-    if (w <= 0.0f || h <= 0.0f) {
-        return;
-    }
+    float t;
+    if (!g_ready || !g_in_frame) { return; }
+    if (w <= 0.0f || h <= 0.0f) { return; }
     renderer_ensure_texture();
     if (flip_h) {
-        float t = u0;
-        u0 = u1;
-        u1 = t;
+        t = u0; u0 = u1; u1 = t;
     }
     renderer_push(x, y, w, h, u0, v0, u1, v1, color);
 }
 
 void renderer_set_clip(int x, int y, int w, int h)
 {
-    if (!g_ready || !g_in_frame) {
-        return;
-    }
+    if (!g_ready || !g_in_frame) { return; }
     renderer_flush();
     if (x < 0) { x = 0; }
     if (y < 0) { y = 0; }
@@ -246,40 +218,41 @@ void renderer_set_clip(int x, int y, int w, int h)
 
 void renderer_reset_clip(void)
 {
-    if (!g_ready || !g_in_frame) {
-        return;
-    }
+    if (!g_ready || !g_in_frame) { return; }
     renderer_flush();
     sceGuScissor(0, 0, SCREEN_W, SCREEN_H);
 }
 
 void renderer_clear(unsigned int color)
 {
-    if (!g_ready || !g_in_frame) {
-        return;
-    }
+    if (!g_ready || !g_in_frame) { return; }
     renderer_flush();
     sceGuClearColor(color);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 }
 
+/* Загрузка изображения в VRAM через выровненный bounce-буфер.
+ * Безопасно на реальном PSP: GE-DMA читает только из обычной RAM,
+ * кэш сбрасывается через WritebackRange, а не WritebackInvalidateRange. */
 void renderer_upload_image(unsigned int vram_offset, int atlas_w,
                            int dx, int dy, int w, int h,
                            const unsigned int *pixels)
 {
-    if (!g_ready) {
-        return;
-    }
-    if (g_in_frame) {
-        return;
-    }
-    if (pixels == NULL || w <= 0 || h <= 0) {
-        return;
-    }
-    sceKernelDcacheWritebackInvalidateRange(
-        pixels, (unsigned int)(w * h * 4));
+    int count;
+
+    if (!g_ready) { return; }
+    if (g_in_frame) { return; }
+    if (pixels == NULL || w <= 0 || h <= 0) { return; }
+
+    count = w * h;
+    if (count > 1408) { return; }
+
+    memcpy(g_upload_bounce, pixels, (unsigned int)count * 4u);
+    sceKernelDcacheWritebackRange(g_upload_bounce,
+                                  (unsigned int)count * 4u);
+
     sceGuStart(GU_DIRECT, g_gu_list);
-    sceGuCopyImage(GU_PSM_8888, 0, 0, w, h, w, (void *)pixels,
+    sceGuCopyImage(GU_PSM_8888, 0, 0, w, h, w, g_upload_bounce,
                    dx, dy, atlas_w, (void *)vram_offset);
     sceGuTexSync();
     sceGuFinish();
@@ -289,12 +262,8 @@ void renderer_upload_image(unsigned int vram_offset, int atlas_w,
 void renderer_fade(float amount)
 {
     int a;
-    if (amount <= 0.0f) {
-        return;
-    }
-    if (amount > 1.0f) {
-        amount = 1.0f;
-    }
+    if (amount <= 0.0f) { return; }
+    if (amount > 1.0f) { amount = 1.0f; }
     a = (int)(amount * 255.0f);
     renderer_rect(0.0f, 0.0f, (float)SCREEN_W, (float)SCREEN_H,
                   renderer_rgba(0, 0, 0, a));
@@ -303,12 +272,8 @@ void renderer_fade(float amount)
 void renderer_flash(unsigned int color, float amount)
 {
     int a;
-    if (amount <= 0.0f) {
-        return;
-    }
-    if (amount > 1.0f) {
-        amount = 1.0f;
-    }
+    if (amount <= 0.0f) { return; }
+    if (amount > 1.0f) { amount = 1.0f; }
     a = (int)(((float)((color >> 24) & 0xFFu)) * amount);
     renderer_rect(0.0f, 0.0f, (float)SCREEN_W, (float)SCREEN_H,
                   renderer_rgba((int)(color & 0xFFu),
@@ -319,12 +284,8 @@ void renderer_flash(unsigned int color, float amount)
 void renderer_vignette(int strength)
 {
     int i;
-    if (strength <= 0) {
-        return;
-    }
-    if (strength > 200) {
-        strength = 200;
-    }
+    if (strength <= 0) { return; }
+    if (strength > 200) { strength = 200; }
     for (i = 0; i < 8; i++) {
         int a = (strength * (8 - i)) / 8;
         unsigned int c = renderer_rgba(0, 0, 0, a);
@@ -338,9 +299,7 @@ void renderer_vignette(int strength)
 
 void renderer_init(void)
 {
-    if (g_ready) {
-        return;
-    }
+    if (g_ready) { return; }
     g_vertex_count = 0;
     g_tex_active = 0;
     g_in_frame = 0;
@@ -377,9 +336,7 @@ void renderer_init(void)
 
 void renderer_begin_frame(void)
 {
-    if (!g_ready) {
-        return;
-    }
+    if (!g_ready) { return; }
     g_in_frame = 1;
     g_vertex_count = 0;
     g_tex_active = 0;
@@ -394,9 +351,7 @@ void renderer_begin_frame(void)
 
 void renderer_end_frame(void)
 {
-    if (!g_ready || !g_in_frame) {
-        return;
-    }
+    if (!g_ready || !g_in_frame) { return; }
     renderer_flush();
     sceGuFinish();
     sceGuSync(0, 0);
@@ -413,9 +368,7 @@ int renderer_is_ready(void)
 
 void renderer_shutdown(void)
 {
-    if (!g_ready) {
-        return;
-    }
+    if (!g_ready) { return; }
     g_ready = 0;
     g_in_frame = 0;
     sceGuTerm();
