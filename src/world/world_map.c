@@ -1,14 +1,13 @@
 /* ============================================================================
- * world_map.c — исследование мира, переходы между хабами, энкаунтеры.
+ * world_map.c — исследование мира, переходы, энкаунтеры, видимые враги.
  *
  * ЧТО ДЕЛАЕТ:
- *   Генерирует изометрическую карту текущего узла, водит чиби-героя,
- *   следит камерой, бросает случайные стычки на тайлах с флагом ENCOUNTER,
- *   открывает карту переходов, запускает бой, торговлю и разговоры с NPC.
+ *   Генерирует изометрическую карту узла, водит героя, следит камерой.
+ *   ДОБАВЛЕНО: бродячие невроны (world_map_part2.c) — столкновение с ними
+ *   запускает бой с их шаблоном. Кнопки L и R по-прежнему работают.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/world/. Зависит от graphics, battle, npc, merchant.
- *   Управление: L стычка, R босс, SELECT карта, CROSS говорить, SQUARE краска.
+ *   Файл кладётся в src/world/. Обязателен также world_map_part2.c.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -25,29 +24,29 @@
 
 static const WorldNode NODES[WORLD_NODE_COUNT] = {
     { "SPRING MEADOWS", 1, 0, { 1, 2, 0, 0 }, 2, 0, 2, -1, 1, 1,
-      0xFF223A5Au, 0xFF0A0C12u },
+      0xFF5A3A22u, 0xFF120C0Au },
     { "FLYING WATERS", 1, 1, { 0, 3, 0, 0 }, 2, 1, 3, -1, 0, 0,
-      0xFF1F4A5Au, 0xFF080C14u },
+      0xFF5A4A1Fu, 0xFF140C08u },
     { "ANCIENT SANCTUARY", 1, 2, { 0, 3, 0, 0 }, 2, 2, 4, -1, 0, 1,
-      0xFF2A2A44u, 0xFF0A0A12u },
+      0xFF442A2Au, 0xFF120A0Au },
     { "GESTRAL VILLAGE", 1, 3, { 1, 2, 4, 0 }, 3, 0, 2, -1, 1, 1,
-      0xFF3A2A4Au, 0xFF0C0A14u },
+      0xFF4A2A3Au, 0xFF140A0Cu },
     { "STONE WAVE CLIFFS", 1, 4, { 3, 5, 0, 0 }, 2, 3, 5, 8, 0, 0,
-      0xFF2E3A46u, 0xFF080A10u },
+      0xFF463A2Eu, 0xFF100A08u },
     { "ESQUIE NEST", 1, 5, { 4, 6, 0, 0 }, 2, 1, 3, -1, 1, 1,
-      0xFF2A4A52u, 0xFF0A1014u },
-    { "FORGOTTEN BATTLEFIELD", 1, 6, { 5, 7, 0, 0 }, 2, 4, 6, 5, 0, 1,
-      0xFF3A2E30u, 0xFF0C0808u },
+      0xFF524A2Au, 0xFF14100Au },
+    { "FORGOTTEN BATTLEFIELD", 1, 6, { 5, 7, 0, 0 }, 2, 4, 6, 9, 0, 1,
+      0xFF302E3Au, 0xFF08080Cu },
     { "OLD LUMIERE", 2, 7, { 6, 8, 0, 0 }, 2, 5, 7, -1, 1, 0,
-      0xFF2A2E3Au, 0xFF08090Eu },
-    { "THE MANOR", 2, 8, { 7, 9, 0, 0 }, 2, 6, 8, -1, 0, 0,
-      0xFF32283Cu, 0xFF0A0810u },
-    { "VISAGES", 2, 9, { 8, 10, 0, 0 }, 2, 6, 8, 3, 0, 1,
-      0xFF2E3242u, 0xFF090A12u },
-    { "SIRENE", 2, 10, { 9, 11, 0, 0 }, 2, 7, 8, 7, 1, 1,
-      0xFF3A2440u, 0xFF0C0610u },
-    { "THE MONOLITH", 2, 11, { 10, 0, 0, 0 }, 1, 7, 8, 9, 0, 0,
-      0xFF1A1A2Eu, 0xFF050508u }
+      0xFF3A2E2Au, 0xFF0E0908u },
+    { "THE MANOR", 2, 8, { 7, 9, 0, 0 }, 2, 6, 7, 11, 0, 0,
+      0xFF3C2832u, 0xFF10080Au },
+    { "VISAGES", 2, 9, { 8, 10, 0, 0 }, 2, 6, 7, 3, 0, 1,
+      0xFF42322Eu, 0xFF120A09u },
+    { "SIRENE", 2, 10, { 9, 11, 0, 0 }, 2, 7, 7, 7, 1, 1,
+      0xFF40243Au, 0xFF10060Cu },
+    { "THE MONOLITH", 2, 11, { 10, 0, 0, 0 }, 1, 7, 7, 10, 0, 0,
+      0xFF2E1A1Au, 0xFF080505u }
 };
 
 static TileMap g_map;
@@ -139,14 +138,13 @@ static void world_build(void)
     g_steps = 0;
     g_built_node = g_node;
     game_state_visit(g_node);
+    world_foes_spawn(&g_map, g_node);
 }
 
 void world_map_enter(void)
 {
     world_map_init();
-    if (g_built_node != g_node) {
-        world_build();
-    }
+    if (g_built_node != g_node) { world_build(); }
     g_travel = 0;
     renderer_petals_reset();
     audio_play_music(MUSIC_MEADOWS);
@@ -168,11 +166,12 @@ void world_map_start_battle(int boss)
     const WorldNode *n = world_map_node(g_node);
     int id;
     if (boss) {
-        id = (n->boss >= 0) ? n->boss : (ENEMY_TEMPLATE_COUNT - 1);
+        id = (n->boss >= 0) ? n->boss : ENEMY_DUELLIST;
         battle_system_start(id, 1);
     } else {
         id = n->enemy_min +
-             (int)(game_rand() % (unsigned int)(n->enemy_max - n->enemy_min + 1));
+             (int)(game_rand() %
+                   (unsigned int)(n->enemy_max - n->enemy_min + 1));
         battle_system_start(id, 0);
     }
 }
@@ -202,6 +201,7 @@ static void world_interact(void)
 static void world_update_travel(void)
 {
     const WorldNode *n = world_map_node(g_node);
+    if (n->link_count <= 0) { g_travel = 0; return; }
     if (input_repeat(PSP_CTRL_UP)) {
         g_travel_index = (g_travel_index + n->link_count - 1) % n->link_count;
         audio_play_sfx(SFX_CURSOR);
@@ -224,11 +224,14 @@ static void world_update_walk(void)
     float dx = 0.0f;
     float dy = 0.0f;
     float speed = 0.07f;
+    float nx;
+    float ny;
     int moving = 0;
     int tx;
     int ty;
     int sx;
     int sy;
+    int foe_tid = -1;
     int ax = input_analog_x();
     int ay = input_analog_y();
 
@@ -243,8 +246,8 @@ static void world_update_walk(void)
     if (dy < 0.0f) { g_hero.dir = DIR_UP; }
 
     if (moving) {
-        float nx = g_hero.x + dx;
-        float ny = g_hero.y + dy;
+        nx = g_hero.x + dx;
+        ny = g_hero.y + dy;
         if (tilemap_walkable(&g_map, (int)(nx + 0.5f), (int)g_hero.y)) {
             g_hero.x = nx;
         }
@@ -252,14 +255,14 @@ static void world_update_walk(void)
             g_hero.y = ny;
         }
         g_steps++;
-        if (g_steps >= 100) {
+        if (g_steps >= 120) {
             g_steps = 0;
             tx = (int)(g_hero.x + 0.5f);
             ty = (int)(g_hero.y + 0.5f);
             if ((tilemap_flags_at(&g_map, tx, ty) & TILE_FLAG_ENCOUNTER) &&
                 npc_find_near(g_node, tx, ty) < 0 &&
                 merchant_find_near(g_node, tx, ty) < 0) {
-                if (game_rand_range(0, 6) == 0) {
+                if (game_rand_range(0, 9) == 0) {
                     world_map_start_battle(0);
                     return;
                 }
@@ -271,6 +274,13 @@ static void world_update_walk(void)
     tilemap_world_to_screen(&g_map, g_hero.x, g_hero.y, 0.0f, &sx, &sy);
     g_cam_x += ((float)(240 - sx) - g_cam_x) * 0.12f;
     g_cam_y += ((float)(150 - sy) - g_cam_y) * 0.12f;
+
+    world_foes_update(&g_map, g_hero.x, g_hero.y, &foe_tid);
+    if (foe_tid >= 0) {
+        audio_play_sfx(SFX_HIT);
+        battle_system_start(foe_tid, 0);
+        return;
+    }
 
     if (input_pressed(PSP_CTRL_SELECT)) {
         g_travel = 1;
@@ -351,6 +361,7 @@ void world_map_render(void)
     tilemap_render(&g_map, camx, camy);
     npc_render_world(&g_map, g_node, camx, camy);
     merchant_render_world(&g_map, g_node, camx, camy);
+    world_foes_render(&g_map, camx, camy);
 
     tilemap_world_to_screen(&g_map, g_hero.x, g_hero.y, 0.0f, &sx, &sy);
     renderer_rect((float)(sx + camx - 10), (float)(sy + camy + 12),
@@ -363,8 +374,8 @@ void world_map_render(void)
     renderer_rect(0.0f, 0.0f, 480.0f, 20.0f, 0xC0080A10u);
     renderer_rect(0.0f, 19.0f, 480.0f, 1.0f, 0xFFC9A227u);
     renderer_text(6, 6, 1, 0xFFE8E4D8u, n->name);
-    snprintf(line, sizeof(line), "ACT %d  CH.%d  GOLD %d",
-             n->act, game_state_chapter(), game_state_gold());
+    snprintf(line, sizeof(line), "ACT %d  FOES %d  GOLD %d",
+             n->act, world_foes_alive_count(), game_state_gold());
     renderer_text_right(474, 6, 1, 0xFFC9A227u, line);
 
     renderer_rect(0.0f, 240.0f, 480.0f, 32.0f, 0xC0080A10u);
