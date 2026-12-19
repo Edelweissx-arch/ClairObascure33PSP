@@ -1,13 +1,12 @@
 /* ============================================================================
- * battle_system_part2.c — ввод и отрисовка боя (часть 2 из 2). ИСПРАВЛЕНО.
+ * battle_system_part2.c — ввод и отрисовка боя (часть 2 из 3).
  *
- * ЧТО ДЕЛАЕТ:
- *   Меню команд, выбор цели, список навыков, режим рисования, экраны
- *   победы и поражения. Рисует невронов, чиби-партию, полосы HP/AP/Rupture/
- *   Gradient, таймлайн очереди и окно реакции со сжимающейся полосой.
+ * ДОБАВЛЕНО:
+ *   - Числовые индикаторы HP/AP рядом с полосами юнитов
+ *   - Всплывающие числа урона/лечения (battle_draw_numbers)
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Заменить прежний файл src/battle/battle_system_part2.c этим целиком.
+ *   Файл кладётся в src/battle/. Обязательны battle_system.c и part3.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -19,28 +18,6 @@
 #include "../audio/audio_manager.h"
 #include "../graphics/renderer.h"
 #include "../graphics/sprite.h"
-
-static void draw_nevron(const Combatant *c, int x, int y)
-{
-    unsigned int body = c->tint;
-    int w = 26 + c->size * 8;
-    int h = 30 + c->size * 10;
-    unsigned int dark = renderer_mix(body, 0xFF000000u, 120);
-
-    renderer_rect((float)(x + 4), (float)(y + h), (float)(w - 8), 3.0f,
-                  0x60000000u);
-    renderer_rect((float)x, (float)(y + 10), (float)w, (float)(h - 10), body);
-    renderer_rect((float)x, (float)(y + 10), (float)w, 2.0f, dark);
-    renderer_rect((float)(x + 3), (float)y, (float)(w - 6), 12.0f, body);
-    renderer_rect((float)(x + 5), (float)(y + 4), 3.0f, 3.0f, 0xFF101014u);
-    renderer_rect((float)(x + w - 8), (float)(y + 4), 3.0f, 3.0f, 0xFF101014u);
-    renderer_rect((float)(x + 2), (float)(y + h - 6), (float)(w - 4), 2.0f,
-                  dark);
-    if (c->size == 2) {
-        renderer_rect((float)(x - 4), (float)(y + 14), 4.0f, 16.0f, dark);
-        renderer_rect((float)(x + w), (float)(y + 14), 4.0f, 16.0f, dark);
-    }
-}
 
 static void draw_bar(int x, int y, int w, int value, int max,
                      unsigned int color)
@@ -55,26 +32,37 @@ static void draw_bar(int x, int y, int w, int value, int max,
 
 static void draw_unit(const Combatant *c, int x, int y, int selected)
 {
+    char buf[24];
+
     if (c->side == CT_ALLY) {
         sprite_draw_character(c->character, DIR_DOWN, 0,
                               (float)x, (float)y, 1.0f, 0,
                               combatant_is_alive(c) ? 0xFFFFFFFFu
                                                     : 0xFF606060u);
     } else {
-        draw_nevron(c, x, y);
+        battle_draw_enemy(c, x, y);
     }
+
     draw_bar(x, y + 46, 34, c->hp, c->hp_max, 0xFF3CA85Au);
+    snprintf(buf, sizeof(buf), "%d/%d", c->hp, c->hp_max);
+    renderer_text(x, y + 51, 1, 0xFFE8E4D8u, buf);
+
     if (c->side == CT_ALLY) {
-        draw_bar(x, y + 52, 34, c->ap, c->ap_max, 0xFF27A2C9u);
-        draw_bar(x, y + 58, 34, c->gradient, 300, 0xFFC9A227u);
+        draw_bar(x, y + 62, 34, c->ap, c->ap_max, 0xFFC9A227u);
+        snprintf(buf, sizeof(buf), "AP %d/%d", c->ap, c->ap_max);
+        renderer_text(x, y + 67, 1, 0xFFE8E4D8u, buf);
+        draw_bar(x, y + 78, 34, c->gradient, 300, 0xFF27A2C9u);
     } else if (c->rupture_max > 0) {
-        draw_bar(x, y + 52, 34, c->rupture, c->rupture_max, 0xFF6B45C2u);
+        draw_bar(x, y + 62, 34, c->rupture, c->rupture_max, 0xFFC2456Bu);
+        snprintf(buf, sizeof(buf), "RUP %d/%d", c->rupture, c->rupture_max);
+        renderer_text(x, y + 67, 1, 0xFFE8E4D8u, buf);
     }
+
     renderer_text(x - 2, y - 12, 1,
                   selected ? 0xFFC9A227u : 0xFF8C97A3u, c->name);
     if (selected) {
-        renderer_rect((float)(x + 12), (float)(y - 22), 8.0f, 6.0f,
-                      0xFFC9A227u);
+        renderer_rect_outline((float)(x + 12), (float)(y - 22), 8.0f, 6.0f,
+                              1.0f, 0xFFC9A227u);
     }
 }
 
@@ -173,7 +161,8 @@ void battle_render(void)
     char line[64];
 
     renderer_gradient_v(0.0f, 0.0f, 480.0f, 272.0f,
-                        b->is_boss ? 0xFF2A1430u : 0xFF1B2A4Au, 0xFF06070Au);
+                        b->is_boss ? 0xFF2A1430u : 0xFF1B2A4Au,
+                        0xFF06070Au);
     renderer_petals_draw();
     draw_timeline();
 
@@ -228,6 +217,10 @@ void battle_render(void)
         renderer_text_center(132, 1, 0xFFE8E4D8u, line);
         renderer_text_center(156, 1, 0xFF8C97A3u, "CROSS: CONTINUE");
     }
+
+    /* Всплывающие числа рисуем ПОСЛЕ всего, чтобы были поверх */
+    battle_draw_numbers();
+
     draw_commands();
 }
 
@@ -253,6 +246,7 @@ void battle_handle_input(void)
 {
     BattleState *b = battle_state();
     Combatant *c = battle_current();
+    int owner;
 
     if (b->phase == BP_VICTORY || b->phase == BP_DEFEAT) {
         if (input_pressed(PSP_CTRL_CROSS) || input_pressed(PSP_CTRL_CIRCLE)) {
@@ -333,7 +327,7 @@ void battle_handle_input(void)
             b->pigment = PIG_OCHRE + (b->pigment % 3);
         }
         if (input_pressed(PSP_CTRL_CROSS)) {
-            int owner = (b->cursor_y < 3) ? GRID_OWNER_ENEMY : GRID_OWNER_ALLY;
+            owner = (b->cursor_y < 3) ? GRID_OWNER_ENEMY : GRID_OWNER_ALLY;
             if (battle_grid_paint(b->cursor_x, b->cursor_y, b->pigment,
                                   owner)) {
                 audio_play_sfx(SFX_PAINT);
@@ -367,6 +361,7 @@ void battle_scene_enter(void)
 void battle_scene_update(void)
 {
     renderer_petals_update();
+    battle_update_numbers();
     battle_system_update();
 }
 
