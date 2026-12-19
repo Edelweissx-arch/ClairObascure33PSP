@@ -7,6 +7,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -22,25 +23,17 @@ jobs:
           find src -name '*.h' | wc -l
 
       - name: Generate sprites
+        timeout-minutes: 3
         run: python3 tools/generate_art.py
 
-      - name: Find PSPSDK image
-        id: img
-        run: |
-          for i in pspdev/pspdev:latest pspdev/pspsdk:latest ghcr.io/pspdev/pspdev:latest pspdev/psptoolchain:latest; do
-            echo "Trying $i"
-            if docker pull "$i" >/dev/null 2>&1; then
-              echo "Found: $i"
-              echo "image=$i" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "No prebuilt PSPSDK image could be pulled"
-          exit 1
+      - name: Pull PSPSDK image
+        timeout-minutes: 12
+        run: docker pull pspdev/pspdev:latest
 
       - name: Build EBOOT
+        timeout-minutes: 10
         run: |
-          docker run --rm -v "$PWD":/work -w /work "${{ steps.img.outputs.image }}" sh -c "psp-config --pspsdk-path && psp-gcc --version && make clean && make"
+          docker run --rm -v "$PWD":/work -w /work pspdev/pspdev:latest sh -c "psp-config --pspsdk-path && psp-gcc --version && make clean && make"
 
       - name: Check output
         run: ls -lh EBOOT.PBP
