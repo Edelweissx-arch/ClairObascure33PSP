@@ -2,92 +2,50 @@ name: Build PSP EBOOT
 
 on:
   push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
-    name: Compile EBOOT.PBP
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Show project tree
+      - name: Count sources
         run: |
-          echo "=== ROOT ==="
-          ls -la
-          echo "=== C FILES ==="
-          find src -name '*.c' | sort
-          echo "=== COUNT ==="
+          echo "C files:"
           find src -name '*.c' | wc -l
+          echo "H files:"
           find src -name '*.h' | wc -l
 
-      - name: Generate sprite art
-        continue-on-error: true
+      - name: Generate sprites
         run: python3 tools/generate_art.py
 
-      - name: Ensure sprite_data.h exists
+      - name: Find PSPSDK image
+        id: img
         run: |
-          if [ -f src/graphics/sprite_data.h ]; then
-            echo "sprite_data.h present"
-            exit 0
-          fi
-          echo "Generator failed - writing fallback sprite data"
-          python3 - <<'PY'
-          from pathlib import Path
-          W,H=32,44
-          cols=[(139,69,38),(42,42,46),(36,59,90),(26,26,30),(34,34,38),(200,192,176)]
-          L=["/* Fallback sprite data */","#ifndef CO_SPRITE_DATA_H",
-             "#define CO_SPRITE_DATA_H","#define SPRITE_DATA_CELLS 48",
-             "#define SPRITE_DATA_W 32","#define SPRITE_DATA_H 44",
-             "static const unsigned int sprite_cell_pixels[48][1408] = {"]
-          for c in range(48):
-              r,g,b=cols[c//8]
-              px=[]
-              for y in range(H):
-                  for x in range(W):
-                      inside = (10<=x<22 and 4<=y<20) or (9<=x<23 and 22<=y<34) or (11<=x<14 and 34<=y<40) or (18<=x<21 and 34<=y<40)
-                      px.append(0xFF000000 | (b<<16) | (g<<8) | r if inside else 0)
-              L.append("{")
-              for i in range(0,len(px),12):
-                  L.append(",".join("0x%08X"%v for v in px[i:i+12]) + ("," if i+12<len(px) else ""))
-              L.append("},")
-          L += ["};","#endif"]
-          p=Path("src/graphics/sprite_data.h")
-          p.parent.mkdir(parents=True,exist_ok=True)
-          p.write_text("\n".join(L)+"\n")
-          print("fallback written")
-          PY
+          for i in pspdev/pspdev:latest pspdev/pspsdk:latest ghcr.io/pspdev/pspdev:latest pspdev/psptoolchain:latest; do
+            echo "Trying $i"
+            if docker pull "$i" >/dev/null 2>&1; then
+              echo "Found: $i"
+              echo "image=$i" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No prebuilt PSPSDK image could be pulled"
+          exit 1
 
-      - name: Build EBOOT inside PSPSDK container
+      - name: Build EBOOT
         run: |
-          docker run --rm \
-            -v "${{ github.workspace }}":/work \
-            -w /work \
-            pspdev/pspsdk:latest \
-            sh -c "psp-config --pspsdk-path && psp-gcc --version && make rebuild"
+          docker run --rm -v "$PWD":/work -w /work "${{ steps.img.outputs.image }}" sh -c "psp-config --pspsdk-path && psp-gcc --version && make clean && make"
 
-      - name: Verify output
-        run: |
-          test -f EBOOT.PBP
-          ls -lh EBOOT.PBP
+      - name: Check output
+        run: ls -lh EBOOT.PBP
 
-      - name: Upload EBOOT
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: clair-obscur-psp-eboot
+          name: eboot
           path: EBOOT.PBP
-          if-no-files-found: error
-          retention-days: 30
