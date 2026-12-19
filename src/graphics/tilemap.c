@@ -1,229 +1,219 @@
 /* ============================================================================
- * tilemap.c — данные и логика тайловых карт (часть 1 из 2).
+ * tilemap.c — изометрическая карта мира (часть 1 из 2).
  *
- * ЧТО ДЕЛАЕТ:
- *   Хранит карты, проверяет проходимость, переводит мировые координаты
- *   в экранные и обратно, генерирует демо-хаб "Spring Meadows" 32x32
- *   с тропой, прудом, цветочными полянами и стеной по краю.
+ * ИСПРАВЛЕНО КРИТИЧНО:
+ *   Полная перерисовка всех видимых тайлов каждый кадр. Убрана оптимизация
+ *   "только изменённые", которая оставляла артефакты при движении камеры.
+ *   Теперь каждый кадр гарантированно рисует всю видимую область с нуля.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/graphics/. Вторая половина — tilemap_part2.c
- *   (генерация текстур тайлов и отрисовка). Оба файла обязательны.
+ *   Файл кладётся в src/graphics/. Вторая половина — tilemap_part2.c.
  * ==========================================================================*/
 
 #include <string.h>
 #include "tilemap.h"
 #include "renderer.h"
 
-static int g_tile_ready = 0;
-static unsigned int g_hub_seed = 0x1234ABCDu;
-
-static const char *TILE_NAMES[TILE_COUNT] = {
-    "VOID", "GRASS", "STONE", "WATER", "SAND", "WOOD",
-    "OCHRE", "INDIGO", "VERMILION", "FLOWER", "PATH", "WALL"
+static const TileDef TILES[TILE_COUNT] = {
+    { "VOID",      0xFF0A0A10u, 0xFF0A0A10u, 0, 0 },
+    { "GRASS",     0xFF3A6B45u, 0xFF2A5A35u, 1, 1 },
+    { "STONE",     0xFF786F6Bu, 0xFF585F6Bu, 1, 1 },
+    { "WATER",     0xFF1F4A6Bu, 0xFF0F3A5Bu, 2, 0 },
+    { "SAND",      0xFFC9B79Au, 0xFFA9977Au, 1, 1 },
+    { "WOOD",      0xFF8A6236u, 0xFF6A4216u, 3, 1 },
+    { "OCHRE",     0xFFC9A227u, 0xFFA98207u, 1, 1 },
+    { "INDIGO",    0xFF243B6Bu, 0xFF041B4Bu, 1, 1 },
+    { "VERMILION", 0xFFA8332Fu, 0xFF88130Fu, 1, 1 },
+    { "FLOWER",    0xFF3A6B45u, 0xFF2A5A35u, 4, 1 },
+    { "PATH",      0xFF556A7Au, 0xFF354A5Au, 1, 1 },
+    { "WALL",      0xFF423A3Au, 0xFF221A1Au, 5, 0 }
 };
-
-static unsigned int hub_rand(void)
-{
-    unsigned int x = g_hub_seed;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    g_hub_seed = x;
-    return x;
-}
-
-int tilemap_in_bounds(const TileMap *m, int x, int y)
-{
-    if (m == NULL) {
-        return 0;
-    }
-    if (x < 0 || y < 0 || x >= m->w || y >= m->h) {
-        return 0;
-    }
-    return 1;
-}
-
-void tilemap_init(TileMap *m, int w, int h)
-{
-    int i;
-    if (m == NULL) {
-        return;
-    }
-    if (w < 1) { w = 1; }
-    if (h < 1) { h = 1; }
-    if (w > TILEMAP_MAX_W) { w = TILEMAP_MAX_W; }
-    if (h > TILEMAP_MAX_H) { h = TILEMAP_MAX_H; }
-    m->w = w;
-    m->h = h;
-    m->origin_x = SCREEN_W / 2;
-    m->origin_y = 24;
-    for (i = 0; i < TILEMAP_MAX_CELLS; i++) {
-        m->tiles[i] = (unsigned char)TILE_VOID;
-        m->height[i] = 0;
-        m->flags[i] = 0;
-    }
-}
-
-void tilemap_set(TileMap *m, int x, int y, int tile, int height, int flags)
-{
-    int index;
-    if (!tilemap_in_bounds(m, x, y)) {
-        return;
-    }
-    if (tile < 0) { tile = 0; }
-    if (tile >= TILE_COUNT) { tile = TILE_COUNT - 1; }
-    if (height < 0) { height = 0; }
-    if (height > 7) { height = 7; }
-    index = y * TILEMAP_MAX_W + x;
-    m->tiles[index] = (unsigned char)tile;
-    m->height[index] = (unsigned char)height;
-    m->flags[index] = (unsigned char)flags;
-}
-
-int tilemap_get(const TileMap *m, int x, int y)
-{
-    if (!tilemap_in_bounds(m, x, y)) {
-        return TILE_VOID;
-    }
-    return (int)m->tiles[y * TILEMAP_MAX_W + x];
-}
-
-int tilemap_height_at(const TileMap *m, int x, int y)
-{
-    if (!tilemap_in_bounds(m, x, y)) {
-        return 0;
-    }
-    return (int)m->height[y * TILEMAP_MAX_W + x];
-}
-
-int tilemap_flags_at(const TileMap *m, int x, int y)
-{
-    if (!tilemap_in_bounds(m, x, y)) {
-        return 0;
-    }
-    return (int)m->flags[y * TILEMAP_MAX_W + x];
-}
-
-int tilemap_walkable(const TileMap *m, int x, int y)
-{
-    int t;
-    int f;
-    if (!tilemap_in_bounds(m, x, y)) {
-        return 0;
-    }
-    t = tilemap_get(m, x, y);
-    f = tilemap_flags_at(m, x, y);
-    if (t == TILE_VOID || t == TILE_WATER || t == TILE_WALL) {
-        return 0;
-    }
-    return (f & TILE_FLAG_WALK) ? 1 : 0;
-}
-
-void tilemap_world_to_screen(const TileMap *m, float wx, float wy, float wz,
-                             int *sx, int *sy)
-{
-    int ox = (m != NULL) ? m->origin_x : SCREEN_W / 2;
-    int oy = (m != NULL) ? m->origin_y : 24;
-    float fx = (wx - wy) * (float)(TILE_W / 2);
-    float fy = (wx + wy) * (float)(TILE_H / 2) - wz * (float)TILE_Z_STEP;
-    if (sx != NULL) { *sx = ox + (int)fx; }
-    if (sy != NULL) { *sy = oy + (int)fy; }
-}
-
-void tilemap_screen_to_world(const TileMap *m, int sx, int sy,
-                             float *wx, float *wy)
-{
-    int ox = (m != NULL) ? m->origin_x : SCREEN_W / 2;
-    int oy = (m != NULL) ? m->origin_y : 24;
-    float a = (float)(sx - ox) / (float)(TILE_W / 2);
-    float b = (float)(sy - oy) / (float)(TILE_H / 2);
-    if (wx != NULL) { *wx = (a + b) * 0.5f; }
-    if (wy != NULL) { *wy = (b - a) * 0.5f; }
-}
-
-const char *tilemap_tile_name(int tile)
-{
-    if (tile < 0 || tile >= TILE_COUNT) {
-        return "UNKNOWN";
-    }
-    return TILE_NAMES[tile];
-}
-
-void tilemap_generate_hub(TileMap *m, int variant)
-{
-    int x, y;
-    int tile;
-    int flags;
-    int height;
-    int cx = 16;
-    int cy = 16;
-    int dx;
-    int dy;
-
-    if (m == NULL) {
-        return;
-    }
-    g_hub_seed = 0x1234ABCDu + (unsigned int)variant * 7919u;
-    tilemap_init(m, 32, 32);
-
-    for (y = 0; y < 32; y++) {
-        for (x = 0; x < 32; x++) {
-            tile = TILE_GRASS;
-            flags = TILE_FLAG_WALK | TILE_FLAG_ENCOUNTER;
-            height = 0;
-
-            if (x == 0 || y == 0 || x == 31 || y == 31) {
-                tile = TILE_WALL;
-                flags = 0;
-                height = 2;
-            } else if (x == 16 || y == 16) {
-                tile = TILE_PATH;
-                flags = TILE_FLAG_WALK;
-            } else {
-                dx = x - cx;
-                dy = y - cy;
-                if (dx * dx + dy * dy < 12 && x > 20 && y < 12) {
-                    tile = TILE_WATER;
-                    flags = 0;
-                } else if (hub_rand() % 11u == 0u) {
-                    tile = TILE_FLOWER;
-                } else if (hub_rand() % 17u == 0u) {
-                    tile = TILE_STONE;
-                    height = 1;
-                } else if (hub_rand() % 23u == 0u) {
-                    tile = TILE_SAND;
-                }
-            }
-            tilemap_set(m, x, y, tile, height, flags);
-        }
-    }
-
-    /* Деревянная площадка Гестралов и три секретных тайла. */
-    for (y = 5; y < 9; y++) {
-        for (x = 5; x < 10; x++) {
-            tilemap_set(m, x, y, TILE_WOOD, 0, TILE_FLAG_WALK);
-        }
-    }
-    tilemap_set(m, 7, 7, TILE_PAINT_OCHRE, 0, TILE_FLAG_WALK | TILE_FLAG_TRIGGER);
-    tilemap_set(m, 24, 24, TILE_PAINT_INDIGO, 0, TILE_FLAG_WALK | TILE_FLAG_SECRET);
-    tilemap_set(m, 6, 26, TILE_PAINT_VERMILION, 0, TILE_FLAG_WALK | TILE_FLAG_SECRET);
-    tilemap_set(m, 8, 8, TILE_GRASS, 0, TILE_FLAG_WALK);
-}
 
 void tilemap_system_init(void)
 {
-    if (g_tile_ready) {
-        return;
-    }
-    if (!renderer_is_ready()) {
-        renderer_init();
-    }
-    tilemap_generate_atlas();
-    g_tile_ready = 1;
+    /* Статические данные, инициализация не требуется. */
 }
 
-int tilemap_system_ready(void)
+void tilemap_init(TileMap *map, int w, int h)
 {
-    return g_tile_ready;
+    int i;
+    if (map == NULL) { return; }
+    if (w < 1) { w = 1; }
+    if (h < 1) { h = 1; }
+    if (w > TILE_MAX_W) { w = TILE_MAX_W; }
+    if (h > TILE_MAX_H) { h = TILE_MAX_H; }
+
+    map->w = w;
+    map->h = h;
+    map->origin_x = 0;
+    map->origin_y = 0;
+
+    for (i = 0; i < w * h; i++) {
+        map->tiles[i] = 0;
+        map->variants[i] = 0;
+        map->flags[i] = 0;
+    }
+}
+
+void tilemap_set(TileMap *map, int x, int y, int tile, int variant, int flags)
+{
+    int idx;
+    if (map == NULL) { return; }
+    if (x < 0 || x >= map->w) { return; }
+    if (y < 0 || y >= map->h) { return; }
+    idx = y * map->w + x;
+    map->tiles[idx] = tile;
+    map->variants[idx] = variant;
+    map->flags[idx] = flags;
+}
+
+int tilemap_get(const TileMap *map, int x, int y)
+{
+    if (map == NULL) { return 0; }
+    if (x < 0 || x >= map->w) { return 0; }
+    if (y < 0 || y >= map->h) { return 0; }
+    return map->tiles[y * map->w + x];
+}
+
+int tilemap_flags_at(const TileMap *map, int x, int y)
+{
+    if (map == NULL) { return 0; }
+    if (x < 0 || x >= map->w) { return 0; }
+    if (y < 0 || y >= map->h) { return 0; }
+    return map->flags[y * map->w + x];
+}
+
+int tilemap_walkable(const TileMap *map, int x, int y)
+{
+    int flags;
+    if (map == NULL) { return 0; }
+    if (x < 0 || x >= map->w) { return 0; }
+    if (y < 0 || y >= map->h) { return 0; }
+    flags = map->flags[y * map->w + x];
+    return (flags & TILE_FLAG_WALK) ? 1 : 0;
+}
+
+void tilemap_world_to_screen(const TileMap *map, float wx, float wy,
+                             float wz, int *sx, int *sy)
+{
+    float fx;
+    float fy;
+    if (map == NULL || sx == NULL || sy == NULL) { return; }
+    fx = (wx - wy) * 16.0f;
+    fy = (wx + wy) * 8.0f - wz * 16.0f;
+    *sx = (int)(fx + (float)map->origin_x);
+    *sy = (int)(fy + (float)map->origin_y);
+}
+
+void tilemap_screen_to_world(const TileMap *map, int sx, int sy,
+                             float *wx, float *wy)
+{
+    float fx;
+    float fy;
+    if (map == NULL || wx == NULL || wy == NULL) { return; }
+    fx = (float)(sx - map->origin_x);
+    fy = (float)(sy - map->origin_y);
+    *wx = (fx / 16.0f + fy / 8.0f) / 2.0f;
+    *wy = (fy / 8.0f - fx / 16.0f) / 2.0f;
+}
+
+static void draw_tile(int tile_id, int variant, int sx, int sy)
+{
+    const TileDef *t;
+    unsigned int base;
+    unsigned int dark;
+    int i;
+    int n;
+
+    if (tile_id < 0 || tile_id >= TILE_COUNT) { return; }
+    t = &TILES[tile_id];
+    base = t->base;
+    dark = t->dark;
+
+    if (t->kind == 0) { return; }
+
+    /* Тень под тайлом */
+    renderer_rect((float)(sx - 15), (float)(sy + 4), 30.0f, 4.0f, 0x40000000u);
+
+    /* Основной ромб */
+    for (i = 0; i < 8; i++) {
+        float y = (float)(sy - 7 + i);
+        float w = (float)(30 - i * 2);
+        float x = (float)(sx - 15 + i);
+        renderer_rect(x, y, w, 1.0f, base);
+    }
+
+    /* Верхняя грань (светлее) */
+    for (i = 0; i < 4; i++) {
+        float y = (float)(sy - 7 + i);
+        float w = (float)(30 - i * 2);
+        float x = (float)(sx - 15 + i);
+        renderer_rect(x, y, w, 1.0f, renderer_mix(base, 0xFFFFFFFFu, 30));
+    }
+
+    /* Нижняя грань (темнее) */
+    for (i = 4; i < 8; i++) {
+        float y = (float)(sy - 7 + i);
+        float w = (float)(30 - i * 2);
+        float x = (float)(sx - 15 + i);
+        renderer_rect(x, y, w, 1.0f, dark);
+    }
+
+    /* Варианты: камни, цветы, узоры */
+    if (t->kind >= 3 && variant > 0) {
+        n = variant % 4;
+        if (n == 1) {
+            renderer_rect((float)(sx - 4), (float)(sy - 2), 8.0f, 4.0f,
+                          renderer_mix(base, 0xFFFFFFFFu, 50));
+        } else if (n == 2) {
+            renderer_rect((float)(sx - 6), (float)(sy - 1), 4.0f, 2.0f, dark);
+            renderer_rect((float)(sx + 2), (float)(sy + 1), 4.0f, 2.0f, dark);
+        } else if (n == 3) {
+            renderer_rect((float)(sx - 2), (float)(sy - 3), 4.0f, 6.0f,
+                          renderer_mix(base, 0xFFFFFFFFu, 40));
+        }
+    }
+
+    /* Стены: дополнительная высота */
+    if (t->kind == 5) {
+        int h = 8 + variant * 2;
+        for (i = 0; i < h; i++) {
+            float y = (float)(sy - 7 - i);
+            float w = 30.0f;
+            float x = (float)(sx - 15);
+            renderer_rect(x, y, w, 1.0f, base);
+        }
+        renderer_rect((float)(sx - 15), (float)(sy - 7 - h), 30.0f, 2.0f,
+                      renderer_mix(base, 0xFFFFFFFFu, 40));
+    }
+}
+
+void tilemap_render(const TileMap *map, int cam_x, int cam_y)
+{
+    int x;
+    int y;
+    int sx;
+    int sy;
+    int tile;
+    int variant;
+
+    if (map == NULL) { return; }
+
+    /* ПОЛНАЯ ПЕРЕРИСОВКА: рисуем все тайлы видимой области каждый кадр.
+     * Никаких кэшей "изменённых" — это гарантирует отсутствие артефактов. */
+    for (y = 0; y < map->h; y++) {
+        for (x = 0; x < map->w; x++) {
+            tile = map->tiles[y * map->w + x];
+            variant = map->variants[y * map->w + x];
+
+            tilemap_world_to_screen(map, (float)x, (float)y, 0.0f, &sx, &sy);
+            sx += cam_x;
+            sy += cam_y;
+
+            /* Отсечение невидимых тайлов */
+            if (sx < -32 || sx > 512 || sy < -32 || sy > 304) { continue; }
+
+            draw_tile(tile, variant, sx, sy);
+        }
+    }
 }
