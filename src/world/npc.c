@@ -260,6 +260,9 @@ static void draw_quest_marker(int sx, int sy, int accepted)
     int my = sy - 54 + bounce;
     unsigned int fill = accepted ? 0xFF3CB3E4u : 0xFFC9A227u;
 
+    if (my < 26) { my = 26; }
+    if (my > 226) { my = 226; }
+
     renderer_rect((float)(sx - 4), (float)(my - 1), 8.0f, 15.0f, 0xFF10121Au);
     renderer_rect((float)(sx - 2), (float)(my + 1), 4.0f, 7.0f, fill);
     renderer_rect((float)(sx - 2), (float)(my + 10), 4.0f, 3.0f, fill);
