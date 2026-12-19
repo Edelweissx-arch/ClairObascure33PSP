@@ -2,13 +2,15 @@
  * battle_system.h — боевая система: Active Time, парирование, Gradient.
  *
  * ЧТО ТУТ:
- *   Фазы боя, команды меню, полное состояние боя (партия, враги, очередь
- *   ходов, реакция, награды) и публичное API.
+ *   Фазы боя, команды меню, состояние боя и публичное API.
+ *   Реализация разбита на три файла: battle_system.c (ядро и действия),
+ *   battle_system_part2.c (ввод и отрисовка), battle_system_part3.c
+ *   (реакция и главный цикл). Рисование боссов — battle_boss_render.c.
+ *   Всплывающие числа урона/лечения — FloatingNumber.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   battle_system_init() один раз (регистрирует сцену GS_BATTLE).
- *   battle_system_start(encounter_id, is_boss) — запускает бой и просит
- *   менеджер сцен переключиться на GS_BATTLE.
+ *   battle_system_init() один раз.
+ *   battle_system_start(ENEMY_PAINTRESS, 1) — бой с Художницей.
  * ==========================================================================*/
 
 #ifndef CO_BATTLE_SYSTEM_H
@@ -16,12 +18,14 @@
 
 #include "combatant.h"
 #include "battle_grid.h"
+#include "../graphics/renderer.h"
 
 #define BATTLE_ORDER_MAX        8
 #define BATTLE_MSG_LEN          64
-#define BATTLE_REACTION_WINDOW  18      /* 18 кадров при 60 fps = 0.30 сек */
+#define BATTLE_REACTION_WINDOW  18
 #define BATTLE_TELEGRAPH        40
 #define BATTLE_ENEMY_OFFSET     4
+#define FLOATING_NUM_MAX        10
 
 typedef enum {
     BP_NONE = 0,
@@ -49,6 +53,14 @@ typedef enum {
     BCMD_FLEE,
     BCMD_COUNT
 } BattleCommand;
+
+typedef struct {
+    float x, y;
+    int   value;
+    unsigned int color;
+    int   life;
+    float vy;
+} FloatingNumber;
 
 typedef struct {
     int       active;
@@ -85,12 +97,13 @@ typedef struct {
     int       react_target;
     int       react_enemy;
     char      react_name[24];
-    int       last_result;      /* 0 ожидание, 1 идеал, 2 хорошо, 3 промах */
+    int       last_result;
     int       result_timer;
     int       exp_reward;
     int       gold_reward;
     int       message_timer;
     char      message[BATTLE_MSG_LEN];
+    FloatingNumber numbers[FLOATING_NUM_MAX];
 } BattleState;
 
 void battle_system_init(void);
@@ -114,15 +127,22 @@ void battle_execute_attack(int target);
 void battle_execute_skill(int skill_slot, int target);
 void battle_execute_gradient(int target);
 
+void battle_spawn_number(float x, float y, int value, unsigned int color);
+void battle_update_numbers(void);
+void battle_draw_numbers(void);
+
 const char *battle_command_name(int command);
 const char *battle_phase_name(int phase);
 unsigned int battle_reaction_mask(int kind);
 
-/* Реализовано в battle_system_part2.c: ввод и отрисовка. */
+/* Реализовано в battle_system_part2.c */
 void battle_handle_input(void);
 void battle_render(void);
 void battle_scene_enter(void);
 void battle_scene_update(void);
 void battle_scene_render(void);
+
+/* Реализовано в battle_boss_render.c */
+void battle_draw_enemy(const Combatant *c, int x, int y);
 
 #endif
