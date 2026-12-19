@@ -1,12 +1,12 @@
 /* ============================================================================
- * main.c — пошаговая диагностика + главный цикл.
+ * main.c — точка входа и главный цикл.
  *
- * НОМЕРА ШАГОВ:
- *   1 renderer   2 input   3 audio   4 save   5 game_state
- *   6 sprites    7 tilemap 8 scene_manager    9 main loop
+ * ЧТО ДЕЛАЕТ:
+ *   Быстро печатает журнал загрузки, поднимает подсистемы и крутит игру.
+ *   При исключении печатает stage и frames — по ним находим место краха.
  *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/main.c. На PSP жми КРЕСТИК на каждом шаге.
+ * НОМЕРА: 1 renderer 2 input 3 audio 4 save 5 state
+ *         6 sprites 7 tilemap 8 scenes 9 loop 10 first frame
  * ==========================================================================*/
 
 #include <pspkernel.h>
@@ -38,39 +38,15 @@ static volatile int g_exit_request = 0;
 static volatile int g_boot_stage = 0;
 static volatile int g_frames_drawn = 0;
 
-static void wait_cross(void)
-{
-    SceCtrlData pad;
-    unsigned int prev = 0;
-    for (;;) {
-        sceCtrlReadBufferPositive(&pad, 1);
-        if ((pad.Buttons & PSP_CTRL_CROSS) && !(prev & PSP_CTRL_CROSS)) {
-            return;
-        }
-        prev = pad.Buttons;
-        sceDisplayWaitVblankStart();
-    }
-}
-
-static void announce(int n, const char *name)
-{
-    pspDebugScreenPrintf("\n");
-    pspDebugScreenPrintf("  STAGE %d : %s\n", n, name);
-    pspDebugScreenPrintf("  >>> press CROSS to run <<<\n");
-    wait_cross();
-}
-
-static void done(int n)
-{
-    pspDebugScreenPrintf("  stage %d ok\n", n);
-}
-
 static void crash_handler(void *regs)
 {
     (void)regs;
+    pspDebugScreenInit();
     pspDebugScreenPrintf("\n");
-    pspDebugScreenPrintf("  !! EXCEPTION at stage %d, frames %d !!\n",
-                         g_boot_stage, g_frames_drawn);
+    pspDebugScreenPrintf("  !! EXCEPTION !!\n");
+    pspDebugScreenPrintf("  boot stage : %d\n", g_boot_stage);
+    pspDebugScreenPrintf("  frames     : %d\n", g_frames_drawn);
+    pspDebugScreenPrintf("  Photo this and report.\n");
     while (1) {
         sceKernelDelayThread(1000000);
     }
@@ -113,59 +89,40 @@ int main(int argc, char *argv[])
     pspDebugScreenSetBackColor(0x00000000);
     pspDebugScreenSetTextColor(0x00FFFFFF);
     pspDebugScreenClear();
-    pspDebugScreenPrintf("\n");
-    pspDebugScreenPrintf("  CLAIR OBSCUR PSP - STEP BOOT\n");
-    pspDebugScreenPrintf("  press CROSS at each step\n");
+    pspDebugScreenPrintf("\n  CLAIR OBSCUR PSP - booting...\n");
 
     pspDebugInstallErrorHandler(crash_handler);
     setup_exit_callback();
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 
-    announce(1, "renderer_init (GU + VRAM)");
-    g_boot_stage = 1;
-    renderer_init();
-    done(1);
+    g_boot_stage = 1; renderer_init();
+    pspDebugScreenPrintf("  renderer ok\n");
 
-    announce(2, "input_handler_init");
-    g_boot_stage = 2;
-    input_handler_init();
-    done(2);
+    g_boot_stage = 2; input_handler_init();
+    pspDebugScreenPrintf("  input ok\n");
 
-    announce(3, "audio_manager_init");
-    g_boot_stage = 3;
-    audio_manager_init();
-    done(3);
+    g_boot_stage = 3; audio_manager_init();
+    pspDebugScreenPrintf("  audio ok\n");
 
-    announce(4, "save_system_init");
-    g_boot_stage = 4;
-    save_system_init();
-    done(4);
+    g_boot_stage = 4; save_system_init();
+    pspDebugScreenPrintf("  save ok\n");
 
-    announce(5, "game_state_init");
-    g_boot_stage = 5;
-    game_state_init();
-    done(5);
+    g_boot_stage = 5; game_state_init();
+    pspDebugScreenPrintf("  state ok\n");
 
-    announce(6, "sprite_system_init (48 cells to VRAM)");
-    g_boot_stage = 6;
-    sprite_system_init();
-    done(6);
+    g_boot_stage = 6; sprite_system_init();
+    pspDebugScreenPrintf("  sprites ok\n");
 
-    announce(7, "tilemap_system_init (12 tiles to VRAM)");
-    g_boot_stage = 7;
-    tilemap_system_init();
-    done(7);
+    g_boot_stage = 7; tilemap_system_init();
+    pspDebugScreenPrintf("  tiles ok\n");
 
-    announce(8, "scene_manager_init (register scenes)");
-    g_boot_stage = 8;
-    scene_manager_init();
-    done(8);
+    g_boot_stage = 8; scene_manager_init();
+    pspDebugScreenPrintf("  scenes ok\n");
 
-    announce(9, "enter main loop");
     g_boot_stage = 9;
-    pspDebugScreenPrintf("\n  ALL STAGES PASSED - starting game\n");
-    sceKernelDelayThread(1000000);
+    pspDebugScreenPrintf("  entering loop\n");
+    sceKernelDelayThread(600000);
 
     while (!g_exit_request) {
         input_handler_update();
