@@ -1,0 +1,147 @@
+{
+  "schema": "clair-obscur-psp/items@1",
+  "note": "Mirrors the hardcoded table in src/world/merchant.c. Sell price is half of buy price.",
+  "sell_ratio": 0.5,
+  "items": [
+    {
+      "id": 0,
+      "key": "healing_tint",
+      "name": "HEALING TINT",
+      "price": 40,
+      "kind": "consumable",
+      "desc": "RESTORES 60 HP TO ONE ALLY",
+      "effect": { "type": "heal", "amount": 60, "target": "party" },
+      "usable_at_camp": true
+    },
+    {
+      "id": 1,
+      "key": "energy_tint",
+      "name": "ENERGY TINT",
+      "price": 60,
+      "kind": "consumable",
+      "desc": "RESTORES 3 AP IN BATTLE",
+      "effect": { "type": "ap", "amount": 3, "target": "party" },
+      "usable_at_camp": true
+    },
+    {
+      "id": 2,
+      "key": "revive_tint",
+      "name": "REVIVE TINT",
+      "price": 150,
+      "kind": "consumable",
+      "desc": "RETURNS A FALLEN ALLY",
+      "effect": { "type": "revive", "amount": 0.5, "target": "party" },
+      "usable_at_camp": true
+    },
+    {
+      "id": 3,
+      "key": "ochre_pigment",
+      "name": "OCHRE PIGMENT",
+      "price": 30,
+      "kind": "pigment",
+      "desc": "PAINTS MERCY ON THE CANVAS",
+      "effect": { "type": "paint", "pigment": "ochre", "grid_owner": "ally", "turns": 3 },
+      "usable_at_camp": false
+    },
+    {
+      "id": 4,
+      "key": "indigo_pigment",
+      "name": "INDIGO PIGMENT",
+      "price": 30,
+      "kind": "pigment",
+      "desc": "PAINTS SLEEP AND RUPTURE",
+      "effect": { "type": "paint", "pigment": "indigo", "grid_owner": "enemy", "turns": 3 },
+      "usable_at_camp": false
+    },
+    {
+      "id": 5,
+      "key": "vermilion_pigment",
+      "name": "VERMILION PIGMENT",
+      "price": 45,
+      "kind": "pigment",
+      "desc": "PAINTS ANGER THAT BURNS",
+      "effect": { "type": "paint", "pigment": "vermilion", "grid_owner": "enemy", "turns": 3 },
+      "usable_at_camp": false
+    },
+    {
+      "id": 6,
+      "key": "chroma_catalyst",
+      "name": "CHROMA CATALYST",
+      "price": 120,
+      "kind": "material",
+      "desc": "UPGRADES A WEAPON ONE STEP",
+      "effect": { "type": "weapon_upgrade", "steps": 1 },
+      "usable_at_camp": false
+    },
+    {
+      "id": 7,
+      "key": "polished_catalyst",
+      "name": "POLISHED CATALYST",
+      "price": 300,
+      "kind": "material",
+      "desc": "UPGRADES A WEAPON FAR",
+      "effect": { "type": "weapon_upgrade", "steps": 5 },
+      "usable_at_camp": false
+    },
+    {
+      "id": 8,
+      "key": "expedition_journal",
+      "name": "EXPEDITION JOURNAL",
+      "price": 90,
+      "kind": "relic",
+      "desc": "WORDS LEFT BY THE THIRTY",
+      "effect": { "type": "quest_item", "quest_id": 1 },
+      "usable_at_camp": false
+    },
+    {
+      "id": 9,
+      "key": "music_record",
+      "name": "MUSIC RECORD",
+      "price": 75,
+      "kind": "relic",
+      "desc": "A WALTZ FROM THE OLD CITY",
+      "effect": { "type": "quest_item", "quest_id": 0 },
+      "usable_at_camp": false
+    },
+    {
+      "id": 10,
+      "key": "rapier_edge",
+      "name": "RAPIER EDGE",
+      "price": 220,
+      "kind": "material",
+      "desc": "KEEN STEEL FOR MAELLE",
+      "effect": { "type": "weapon_upgrade", "character": "maelle", "steps": 2 },
+      "usable_at_camp": false
+    },
+    {
+      "id": 11,
+      "key": "brass_arm",
+      "name": "BRASS ARM",
+      "price": 260,
+      "kind": "material",
+      "desc": "HEAVY PLATING FOR GUSTAVE",
+      "effect": { "type": "weapon_upgrade", "character": "gustave", "steps": 2 },
+      "usable_at_camp": false
+    },
+    {
+      "id": 12,
+      "key": "focus_charm",
+      "name": "FOCUS CHARM",
+      "price": 240,
+      "kind": "material",
+      "desc": "STEADIES THE HAND OF LUNE",
+      "effect": { "type": "weapon_upgrade", "character": "lune", "steps": 2 },
+      "usable_at_camp": false
+    },
+    {
+      "id": 13,
+      "key": "scythe_haft",
+      "name": "SCYTHE HAFT",
+      "price": 250,
+      "kind": "material",
+      "desc": "BALANCED WOOD FOR SCIEL",
+      "effect": { "type": "weapon_upgrade", "character": "sciel", "steps": 2 },
+      "usable_at_camp": false
+    }
+  ]
+}
