@@ -2,13 +2,11 @@
  * world_map.h — карта мира из хабов и узлов.
  *
  * ЧТО ТУТ:
- *   12 узлов-локаций с связями, таблицами врагов, боссами, торговцами и
- *   жестралами. Состояние исследования: карта, герой, камера, шаги.
+ *   12 узлов, связи, таблицы врагов и боссов, состояние исследования.
+ *   ДОБАВЛЕНО: видимые бродячие невроны (world_foes_*) и их отрисовка.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   world_map_init() один раз при старте.
- *   world_map_enter/update/render() вызываются сценой GS_WORLD.
- *   SELECT открывает карту переходов, CROSS говорит с NPC и торговцами.
+ *   world_map_init() один раз. enter/update/render вызывает сцена GS_WORLD.
  * ==========================================================================*/
 
 #ifndef CO_WORLD_MAP_H
@@ -20,6 +18,7 @@
 #define WORLD_NODE_COUNT   12
 #define WORLD_LINKS_MAX    4
 #define WORLD_MSG_LEN      72
+#define WORLD_FOE_MAX      6
 
 typedef struct {
     const char  *name;
@@ -50,5 +49,12 @@ void world_map_start_battle(int boss);
 int  world_map_travel_open(void);
 float world_map_hero_x(void);
 float world_map_hero_y(void);
+
+/* Видимые враги в мире. Реализовано в world_map_part2.c. */
+void world_foes_spawn(const TileMap *map, int node);
+void world_foes_update(const TileMap *map, float hero_x, float hero_y,
+                       int *battle_template);
+void world_foes_render(const TileMap *map, int cam_x, int cam_y);
+int  world_foes_alive_count(void);
 
 #endif
