@@ -2,14 +2,12 @@
  * combatant.c — данные и логика участников боя.
  *
  * ЧТО ДЕЛАЕТ:
- *   Собирает героя по индексу персонажа и уровню, собирает неврона по шаблону.
- *   Считает урон с учётом защиты, щита и стойки, лечит, копит AP / Gradient /
- *   Rupture, тикает статусы (ожог, замедление, щит, метка, усиление).
- *   Хранит ритмические паттерны атак: количество ударов и паузы между ними.
+ *   Собирает героя по индексу и уровню, неврона по шаблону. Считает урон,
+ *   лечит, копит AP / Gradient / Rupture, тикает статусы.
+ *   12 шаблонов врагов, последние два — Художница и Ренуар.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/battle/. Зависит только от sprite.h и стандартных
- *   библиотек. Все имена и названия — на английском.
+ *   Файл кладётся в src/battle/. Все имена на английском.
  * ==========================================================================*/
 
 #include <string.h>
@@ -24,12 +22,12 @@ typedef struct {
 } AllyBase;
 
 static const AllyBase ALLY_BASE[CHAR_COUNT] = {
-    {  92, 16,  8, 17, 12 },   /* MAELLE  */
-    { 118, 19, 12, 11,  8 },   /* GUSTAVE */
-    {  84, 21,  7, 13, 14 },   /* LUNE    */
-    { 100, 17, 10, 12, 16 },   /* SCIEL   */
-    { 108, 20, 11, 18, 10 },   /* VERSO   */
-    { 126, 18, 14,  9,  9 }    /* MONOCO  */
+    {  92, 16,  8, 17, 12 },
+    { 118, 19, 12, 11,  8 },
+    {  84, 21,  7, 13, 14 },
+    { 100, 17, 10, 12, 16 },
+    { 108, 20, 11, 18, 10 },
+    { 126, 18, 14,  9,  9 }
 };
 
 static const SkillDef SKILLS[CHAR_COUNT * COMBATANT_SKILLS] = {
@@ -60,43 +58,48 @@ static const SkillDef SKILLS[CHAR_COUNT * COMBATANT_SKILLS] = {
 };
 
 static const EnemyTemplate ENEMIES[ENEMY_TEMPLATE_COUNT] = {
-    { "PAINTED HOUND", 48, 12, 4, 15, 60, 0xFF3A5A8Cu, 0,
+    { "PAINTED HOUND", 48, 12, 4, 15, 60, 0xFF8C5A3Au, 0,
       { { "LUNGE", 0, 2, 10, { 16, 12, 0, 0, 0 } },
         { "LOW SWEEP", 2, 1, 13, { 0, 0, 0, 0, 0 } } } },
-    { "CANDLE WISP", 38, 14, 3, 18, 45, 0xFF27A2C9u, 0,
+    { "CANDLE WISP", 38, 14, 3, 18, 45, 0xFFC9A227u, 0,
       { { "FLICKER", 0, 3, 8, { 12, 10, 14, 0, 0 } },
         { "FLARE", 1, 1, 16, { 0, 0, 0, 0, 0 } } } },
-    { "BRUSH GOBLIN", 56, 13, 6, 12, 70, 0xFF456B3Au, 0,
+    { "BRUSH GOBLIN", 56, 13, 6, 12, 70, 0xFF3A6B45u, 0,
       { { "DOUBLE DAUB", 0, 2, 11, { 14, 14, 0, 0, 0 } },
         { "SPLASH", 2, 1, 14, { 0, 0, 0, 0, 0 } } } },
     { "MASKED MIME", 72, 16, 8, 14, 85, 0xFFBCD6E0u, 1,
       { { "MIRROR CHAIN", 0, 3, 12, { 12, 12, 12, 0, 0 } },
         { "SILENT PUSH", 1, 1, 20, { 0, 0, 0, 0, 0 } } } },
-    { "STONE WEEP", 104, 18, 14, 7, 110, 0xFF6B6F78u, 1,
+    { "STONE WEEP", 104, 18, 14, 7, 110, 0xFF786F6Bu, 1,
       { { "HEAVY FALL", 1, 1, 26, { 0, 0, 0, 0, 0 } },
         { "GRAVEL BEAT", 0, 2, 15, { 18, 14, 0, 0, 0 } } } },
-    { "PAPER KNIGHT", 88, 20, 10, 13, 95, 0xFF9AB7C9u, 1,
+    { "PAPER KNIGHT", 88, 20, 10, 13, 95, 0xFFC9B79Au, 1,
       { { "FOLD SLASH", 0, 3, 13, { 11, 11, 13, 0, 0 } },
         { "CREASE WAVE", 2, 1, 18, { 0, 0, 0, 0, 0 } } } },
     { "GESTRAL DRUMMER", 80, 17, 9, 16, 90, 0xFF36628Au, 1,
       { { "ROLLING BEAT", 0, 4, 10, { 10, 10, 10, 10, 0 } },
         { "CYMBAL CRASH", 1, 1, 22, { 0, 0, 0, 0, 0 } } } },
-    { "CHROMATIC SHADE", 96, 22, 9, 19, 100, 0xFF6B45C2u, 1,
+    { "CHROMATIC SHADE", 96, 22, 9, 19, 100, 0xFFC2456Bu, 1,
       { { "PRISM CHAIN", 0, 4, 12, { 9, 9, 11, 13, 0 } },
         { "HUE SHIFT", 2, 1, 19, { 0, 0, 0, 0, 0 } } } },
-    { "LAMP SENTINEL", 140, 24, 15, 10, 130, 0xFFC9A227u, 2,
+    { "LAMP SENTINEL", 140, 24, 15, 10, 130, 0xFF27A2C9u, 2,
       { { "LANTERN VOLLEY", 0, 5, 13, { 10, 9, 9, 11, 12 } },
         { "DARK PULSE", 1, 1, 30, { 0, 0, 0, 0, 0 } } } },
     { "THE DUELLIST", 260, 28, 16, 20, 180, 0xFF2F33A8u, 2,
       { { "TANGO SEVEN", 0, 5, 15, { 12, 8, 12, 8, 14 } },
-        { "FINAL BOW", 2, 1, 34, { 0, 0, 0, 0, 0 } } } }
+        { "FINAL BOW", 2, 1, 34, { 0, 0, 0, 0, 0 } } } },
+    { "LA PEINTRE", 520, 34, 20, 14, 260, 0xFFD2E0E6u, 2,
+      { { "WHITE STORM", 0, 5, 16, { 11, 9, 11, 9, 13 } },
+        { "GOMMAGE", 1, 1, 42, { 0, 0, 0, 0, 0 } } } },
+    { "RENOIR THE CURATOR", 640, 38, 24, 17, 320, 0xFF2E2E2Au, 2,
+      { { "CANE CADENCE", 0, 5, 18, { 10, 10, 12, 12, 14 } },
+        { "ERASE ALL", 1, 1, 46, { 0, 0, 0, 0, 0 } } } }
 };
 
 static const char *REACTION_NAMES[3] = { "PARRY", "DODGE", "JUMP" };
 
 void combatant_system_init(void)
 {
-    /* Таблицы статические, инициализация не требуется. */
 }
 
 static void combatant_blank(Combatant *c)
@@ -116,9 +119,7 @@ void combatant_make_ally(Combatant *c, int character, int level)
     const AllyBase *b;
     int i;
 
-    if (c == NULL) {
-        return;
-    }
+    if (c == NULL) { return; }
     if (character < 0) { character = 0; }
     if (character >= CHAR_COUNT) { character = CHAR_COUNT - 1; }
     if (level < 1) { level = 1; }
@@ -151,12 +152,10 @@ void combatant_make_enemy(Combatant *c, int template_id, int level)
 {
     const EnemyTemplate *t;
 
-    if (c == NULL) {
-        return;
-    }
+    if (c == NULL) { return; }
     if (template_id < 0) { template_id = 0; }
     if (template_id >= ENEMY_TEMPLATE_COUNT) {
-        template_id = ENEMY_TEMPLATE_COUNT - 1;
+        template_id = ENEMY_DUELLIST;
     }
     if (level < 1) { level = 1; }
     if (level > 99) { level = 99; }
@@ -186,18 +185,14 @@ void combatant_make_enemy(Combatant *c, int template_id, int level)
 
 int combatant_is_alive(const Combatant *c)
 {
-    if (c == NULL) {
-        return 0;
-    }
+    if (c == NULL) { return 0; }
     return (c->alive && c->hp > 0) ? 1 : 0;
 }
 
 int combatant_damage(Combatant *c, int amount)
 {
     int dealt;
-    if (c == NULL || !combatant_is_alive(c)) {
-        return 0;
-    }
+    if (c == NULL || !combatant_is_alive(c)) { return 0; }
     if (amount < 1) { amount = 1; }
     if (c->guard) { amount = amount / 2; }
     if (c->shell > 0) { amount = (amount * 70) / 100; }
@@ -216,14 +211,10 @@ int combatant_damage(Combatant *c, int amount)
 int combatant_heal(Combatant *c, int amount)
 {
     int healed;
-    if (c == NULL || !combatant_is_alive(c)) {
-        return 0;
-    }
+    if (c == NULL || !combatant_is_alive(c)) { return 0; }
     if (amount < 1) { amount = 1; }
     healed = amount;
-    if (c->hp + healed > c->hp_max) {
-        healed = c->hp_max - c->hp;
-    }
+    if (c->hp + healed > c->hp_max) { healed = c->hp_max - c->hp; }
     c->hp += healed;
     return healed;
 }
@@ -286,9 +277,7 @@ void combatant_clear_guard(Combatant *c)
 
 const EnemyTemplate *combatant_enemy_template(int id)
 {
-    if (id < 0 || id >= ENEMY_TEMPLATE_COUNT) {
-        return &ENEMIES[0];
-    }
+    if (id < 0 || id >= ENEMY_TEMPLATE_COUNT) { return &ENEMIES[0]; }
     return &ENEMIES[id];
 }
 
@@ -318,8 +307,6 @@ int combatant_skill_count(void)
 
 const char *combatant_reaction_name(int kind)
 {
-    if (kind < 0 || kind > 2) {
-        return "PARRY";
-    }
+    if (kind < 0 || kind > 2) { return "PARRY"; }
     return REACTION_NAMES[kind];
 }
