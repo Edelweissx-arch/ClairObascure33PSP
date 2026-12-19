@@ -1,14 +1,17 @@
 /* ============================================================================
  * renderer.c — ядро рендерера PSP GU (часть 1 из 2). ФИНАЛЬНАЯ ВЕРСИЯ.
  *
- * ИСПРАВЛЕНО:
- *   1. Цвета: константы проекта 0xAARRGGBB конвертируются в GU 0xAABBGGRR
- *      централизованно в renderer_push() и renderer_clear().
- *   2. Загрузка в VRAM: прямая запись процессором (без sceGuCopyImage).
- *   3. КРАХ ПРИ ПЕРВОЙ ТЕКСТУРЕ: sceGuTexImage() получал сырое смещение
- *      VRAM вместо указателя. GE читал неотмапленную память -> bus error.
- *      Теперь передаётся (VRAM_GPU_BASE + offset). Это чинит и вход в мир,
- *      и возврат из меню по Circle, и бой.
+ * ИСПРАВЛЕНО КРИТИЧНО (мерцающие квадраты-призраки):
+ *   Display-лист GU находится в кэшированной памяти. Без сброса кэша
+ *   графическое ядро на реальном PSP читало устаревшие команды прошлых
+ *   кадров -> случайные полупрозрачные прямоугольники поверх сцены.
+ *   Теперь перед sceGuFinish() выполняется
+ *   sceKernelDcacheWritebackRange() по всему листу.
+ *
+ * ТАКЖЕ В ФАЙЛЕ:
+ *   - цвета 0xAARRGGBB конвертируются в GU 0xAABBGGRR централизованно;
+ *   - загрузка текстур в VRAM прямой записью процессора (без sceGuCopyImage);
+ *   - sceGuTexImage получает указатель VRAM_GPU_BASE + offset.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   Файл кладётся в src/graphics/. Вторая половина — renderer_part2.c.
@@ -20,9 +23,7 @@
 #include <string.h>
 #include "renderer.h"
 
-/* Некэшированное зеркало VRAM для записи процессором. */
 #define VRAM_CPU_UNCACHED 0x44000000u
-/* База VRAM для указателей, которые ждёт GE. */
 #define VRAM_GPU_BASE     0x04000000u
 
 static unsigned int __attribute__((aligned(16))) g_gu_list[RENDER_LIST_SIZE];
@@ -268,6 +269,8 @@ void renderer_upload_image(unsigned int vram_offset, int atlas_w,
             row[x] = src[x];
         }
     }
+
+    sceKernelDcacheWritebackRange(g_gu_list, sizeof(g_gu_list));
 }
 
 void renderer_fade(float amount)
@@ -316,6 +319,7 @@ void renderer_init(void)
     g_tex_active = 0;
     g_in_frame = 0;
     memset(g_vertices, 0, sizeof(g_vertices));
+    memset(g_gu_list, 0, sizeof(g_gu_list));
 
     sceGuInit();
     sceGuStart(GU_DIRECT, g_gu_list);
@@ -365,6 +369,9 @@ void renderer_end_frame(void)
 {
     if (!g_ready || !g_in_frame) { return; }
     renderer_flush();
+    /* ГЛАВНОЕ: сбросить кэш display-листа ДО отправки ядру,
+     * иначе GE читает команды прошлых кадров = мерцающие призраки. */
+    sceKernelDcacheWritebackRange(g_gu_list, sizeof(g_gu_list));
     sceGuFinish();
     sceGuSync(0, 0);
     sceDisplayWaitVblankStart();
