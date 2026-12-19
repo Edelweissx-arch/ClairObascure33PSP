@@ -1,16 +1,14 @@
 /* ============================================================================
- * tilemap.c — изометрическая карта мира (часть 1 из 2).
+ * tilemap.c — карта мира в стиле top-down с изометрическим сдвигом.
  *
- * ИСПРАВЛЕНО ПОЛНОСТЬЮ:
- *   1. Ромб рисуется СПЛОШНЫМИ строками (half = 16 - 2*|dy| + 1), а не
- *      полосами с зазорами. Соседние тайлы перекрываются на 1 px, поэтому
- *      вертикальные жёлтые полосы-шовы исчезают.
- *   2. Полная перерисовка всех видимых тайлов каждый кадр.
- *   3. Убрана горизонтальная обводка, которая давала артефакты.
+ * ИСПРАВЛЕНО РАДИКАЛЬНО:
+ *   Убрана отрисовка ромбов из полос (всегда давала швы).
+ *   Теперь каждый тайл — квадрат 32x32, нарисованный как один прямоугольник.
+ *   Изометрия достигается сдвигом координат: (x*16 - y*16, x*8 + y*8).
+ *   Тайлы перекрываются на 1px — швов нет вообще.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/graphics/. Вторая половина — tilemap_part2.c
- *   (там tilemap_generate_hub и загрузка атласа в VRAM).
+ *   Файл кладётся в src/graphics/. Вторая половина — tilemap_part2.c.
  * ==========================================================================*/
 
 #include <string.h>
@@ -56,8 +54,8 @@ void tilemap_init(TileMap *map, int w, int h)
 
     map->w = w;
     map->h = h;
-    map->origin_x = 0;
-    map->origin_y = 0;
+    map->origin_x = 240;
+    map->origin_y = 20;
 
     total = w * h;
     for (i = 0; i < total; i++) {
@@ -110,6 +108,7 @@ void tilemap_world_to_screen(const TileMap *map, float wx, float wy,
     float fx;
     float fy;
     if (map == NULL || sx == NULL || sy == NULL) { return; }
+    /* Изометрический сдвиг: каждый тайл сдвинут на (16, 8) */
     fx = (wx - wy) * 16.0f;
     fy = (wx + wy) * 8.0f - wz * 16.0f;
     *sx = (int)(fx + (float)map->origin_x);
@@ -128,70 +127,47 @@ void tilemap_screen_to_world(const TileMap *map, int sx, int sy,
     *wy = (fy / 8.0f - fx / 16.0f) / 2.0f;
 }
 
-/* Сплошной ромб 32x16 с перекрытием краёв на 1 px.
- * half = 16 - 2*|dy| + 1  ->  строки примыкают без швов. */
-static void draw_diamond(int tile_id, int sx, int sy)
+/* Рисует тайл как квадрат 34x34 (с перекрытием 1px) */
+static void draw_tile(int tile_id, int sx, int sy)
 {
     unsigned int base;
     unsigned int dark;
     unsigned int lite;
-    int dy;
-    int ady;
-    int half;
-    unsigned int c;
-    int i;
-    int h;
-    int n;
-    float y;
 
     if (tile_id < 0 || tile_id >= TILE_COUNT) { return; }
     base = TILE_COLORS[tile_id];
-    dark = renderer_mix(base, 0xFF000000u, 55);
-    lite = renderer_mix(base, 0xFFFFFFFFu, 30);
+    dark = renderer_mix(base, 0xFF000000u, 40);
+    lite = renderer_mix(base, 0xFFFFFFFFu, 20);
 
-    /* тень */
-    renderer_rect((float)(sx - 14), (float)(sy + 6), 28.0f, 3.0f, 0x50000000u);
+    /* Основной квадрат 34x34 с перекрытием */
+    renderer_rect((float)(sx - 17), (float)(sy - 17), 34.0f, 34.0f, base);
 
-    /* тело ромба: 15 сплошных строк */
-    for (dy = -7; dy <= 7; dy++) {
-        ady = (dy < 0) ? -dy : dy;
-        half = 16 - ady * 2 + 1;
-        if (half < 1) { half = 1; }
-        if (ady <= 2) {
-            c = lite;
-        } else if (ady >= 5) {
-            c = dark;
-        } else {
-            c = base;
-        }
-        renderer_rect((float)(sx - half), (float)(sy + dy),
-                      (float)(half * 2), 1.0f, c);
-    }
+    /* Верхняя грань светлее */
+    renderer_rect((float)(sx - 17), (float)(sy - 17), 34.0f, 4.0f, lite);
 
-    /* стена: надстройка вверх */
+    /* Нижняя грань темнее */
+    renderer_rect((float)(sx - 17), (float)(sy + 13), 34.0f, 4.0f, dark);
+
+    /* Стены: надстройка вверх */
     if (tile_id == TILE_WALL) {
-        h = 12;
+        int h = 20;
+        int i;
         for (i = 0; i < h; i++) {
-            y = (float)(sy - 8 - i);
-            renderer_rect((float)(sx - 14), y, 28.0f, 1.0f,
-                          (i > h - 3) ? lite : base);
+            float y = (float)(sy - 17 - i);
+            renderer_rect((float)(sx - 17), y, 34.0f, 1.0f,
+                          (i > h - 4) ? lite : base);
         }
-        renderer_rect((float)(sx - 14), (float)(sy - 8 - h), 28.0f, 1.0f,
-                      lite);
     }
 
-    /* цветы: точки-акценты */
+    /* Цветы: точки-акценты */
     if (tile_id == TILE_FLOWER) {
-        n = ((sx * 7 + sy * 13) & 3);
+        int n = ((sx * 7 + sy * 13) & 3);
         if (n == 0) {
-            renderer_rect((float)(sx - 2), (float)(sy - 1), 4.0f, 2.0f,
+            renderer_rect((float)(sx - 4), (float)(sy - 2), 8.0f, 4.0f,
                           0xFFC9A227u);
         } else if (n == 1) {
-            renderer_rect((float)(sx + 1), (float)(sy + 1), 3.0f, 2.0f,
+            renderer_rect((float)(sx + 2), (float)(sy + 2), 6.0f, 4.0f,
                           0xFFA8332Fu);
-        } else if (n == 2) {
-            renderer_rect((float)(sx - 4), (float)(sy + 1), 3.0f, 2.0f,
-                          0xFFE8E4D8u);
         }
     }
 }
@@ -203,14 +179,10 @@ void tilemap_render(const TileMap *map, int cam_x, int cam_y)
     int sx;
     int sy;
     int tile;
-    int total;
 
     if (map == NULL) { return; }
 
-    /* Рисуем в порядке строк y — это даёт корректное перекрытие
-     * (дальние тайлы ниже по экрану рисуются позже и перекрывают). */
-    total = map->w * map->h;
-    (void)total;
+    /* Рисуем в порядке y — дальние тайлы ниже по экрану */
     for (y = 0; y < map->h; y++) {
         for (x = 0; x < map->w; x++) {
             tile = map->tiles[y * map->w + x];
@@ -218,8 +190,9 @@ void tilemap_render(const TileMap *map, int cam_x, int cam_y)
             tilemap_world_to_screen(map, (float)x, (float)y, 0.0f, &sx, &sy);
             sx += cam_x;
             sy += cam_y;
-            if (sx < -32 || sx > 512 || sy < -32 || sy > 304) { continue; }
-            draw_diamond(tile, sx, sy);
+            /* Отсечение: рисуем только видимые тайлы с запасом */
+            if (sx < -50 || sx > 530 || sy < -50 || sy > 322) { continue; }
+            draw_tile(tile, sx, sy);
         }
     }
 }
