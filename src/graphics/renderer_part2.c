@@ -1,11 +1,10 @@
 /* ============================================================================
- * renderer_part2.c — шрифт, текст и лепестки (часть 2 из 2).
+ * renderer_part2.c — шрифт, текст прогонами и лепестки (часть 2 из 2).
  *
- * КРИТИЧЕСКОЕ ИСПРАВЛЕНИЕ: текст рисуется ГОРИЗОНТАЛЬНЫМИ ПРОГОНАМИ.
- *   Раньше каждый горящий пиксель глифа был отдельным прямоугольником
- *   (до 2900 прямоугольников на кадр). Теперь соседние пиксели строки
- *   сливаются в один прямоугольник — нагрузка падает в 3-4 раза,
- *   и display-лист больше не переполняется.
+ * ЧТО ДЕЛАЕТ:
+ *   Рисует текст горизонтальными прогонами (соседние пиксели строки = один
+ *   прямоугольник) — это в 3-4 раза снижает нагрузку на display-лист.
+ *   Лепестков краски 22 (было 40) — меньше визуального шума и мерцания.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   Файл кладётся в src/graphics/ рядом с renderer.c. Оба обязательны.
@@ -78,7 +77,7 @@ static const unsigned char FONT_DATA[56][8] = {
     {0x50,0x50,0x00,0x00,0x00,0x00,0x00,0x00}
 };
 
-#define PETAL_MAX 40
+#define PETAL_MAX 22
 
 typedef struct {
     float x, y, vx, vy;
@@ -108,7 +107,6 @@ static unsigned int petal_rand(void)
     return x;
 }
 
-/* Текст прогонами: соседние горящие пиксели строки = один прямоугольник. */
 void renderer_text(int x, int y, int scale, unsigned int color, const char *s)
 {
     int cx = x;
@@ -185,6 +183,7 @@ void renderer_text_wrapped(int x, int y, int width, int scale,
     len = (int)strlen(s);
 
     while (pos < len && line_index < max_lines) {
+        int before = pos;
         fill = 0;
         last_space = -1;
         i = pos;
@@ -209,7 +208,7 @@ void renderer_text_wrapped(int x, int y, int width, int scale,
         renderer_text(x, y + line_index * (8 * scale + 4), scale, color, line);
         line_index++;
         pos = i;
-        if (pos == i && fill == 0) { pos++; }
+        if (pos == before) { pos++; }
     }
 }
 
@@ -219,13 +218,13 @@ void renderer_petals_reset(void)
     for (i = 0; i < PETAL_MAX; i++) {
         g_petals[i].x = (float)(petal_rand() % SCREEN_W);
         g_petals[i].y = (float)(petal_rand() % SCREEN_H);
-        g_petals[i].vx = ((float)(petal_rand() % 100) / 100.0f) * 0.7f - 0.35f;
-        g_petals[i].vy = 0.20f + ((float)(petal_rand() % 100) / 100.0f) * 0.95f;
+        g_petals[i].vx = ((float)(petal_rand() % 100) / 100.0f) * 0.6f - 0.3f;
+        g_petals[i].vy = 0.15f + ((float)(petal_rand() % 100) / 100.0f) * 0.7f;
         g_petals[i].size = 1 + (int)(petal_rand() % 3u);
         switch (petal_rand() % 3u) {
-            case 0: g_petals[i].color = renderer_rgba(201, 162, 39, 200); break;
-            case 1: g_petals[i].color = renderer_rgba(168, 51, 47, 170); break;
-            default: g_petals[i].color = renderer_rgba(232, 228, 216, 130); break;
+            case 0: g_petals[i].color = renderer_rgba(201, 162, 39, 190); break;
+            case 1: g_petals[i].color = renderer_rgba(168, 51, 47, 160); break;
+            default: g_petals[i].color = renderer_rgba(232, 228, 216, 120); break;
         }
     }
 }
