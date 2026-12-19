@@ -1,14 +1,9 @@
 /* ============================================================================
- * world_map_part2.c — видимые бродячие невроны в мире. УЛУЧШЕННАЯ ЧИТАЕМОСТЬ.
+ * world_map_part2.c — видимые бродячие невроны + указатели за камерой.
  *
- * ЧТО ИЗМЕНИЛОСЬ:
- *   - У каждого неврона чёрный контур, голова, глаза и цветной гребень —
- *     силуэт читается на любом фоне, а не сливается с травой.
- *   - Над головой постоянная красная ромб-метка угрозы (не мигает).
- *   - Лёгкое покачивание корпуса, чтобы враги выглядели живыми.
- *   - Спавн разнесён: минимум 3 тайла между врагами и 6 тайлов от героя,
- *     поэтому они больше не сбиваются в одну кучу.
- *   - В Акте I врагов 3, в Акте II — 4 (меньше каши на старте).
+ * ЧТО ДОБАВЛЕНО:
+ *   Если неврон за пределами экрана, на ближайшем краю рисуется маленький
+ *   красный ромб-указатель, чтобы было понятно, где враг.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   Файл кладётся в src/world/. Вызывается из world_map.c.
@@ -177,39 +172,39 @@ static void draw_foe(int tid, int sx, int sy, int phase)
     int x0 = sx - w / 2;
     int y0 = sy - h + 8 - bob;
 
-    /* тень */
     renderer_rect((float)(x0 - 1), (float)(sy + 9), (float)(w + 2), 3.0f,
                   0x70000000u);
-
-    /* чёрный контур вокруг корпуса */
     renderer_rect((float)(x0 - 2), (float)(y0 - 2), (float)(w + 4),
                   (float)(h + 4), 0xFF0C0E14u);
-
-    /* корпус */
     renderer_rect((float)x0, (float)y0, (float)w, (float)h, body);
     renderer_rect((float)x0, (float)y0, (float)w, 2.0f, dark);
     renderer_rect((float)x0, (float)(y0 + h - 3), (float)w, 3.0f, dark);
     renderer_rect((float)(x0 + 2), (float)(y0 + 3), (float)(w - 4), 3.0f, lite);
-
-    /* голова */
     renderer_rect((float)(x0 + 2), (float)(y0 - 8), (float)(w - 4), 7.0f,
                   0xFF0C0E14u);
     renderer_rect((float)(x0 + 3), (float)(y0 - 7), (float)(w - 6), 5.0f, body);
-
-    /* глаза: белок + зрачок, заметны издалека */
     renderer_rect((float)(x0 + 4), (float)(y0 - 6), 3.0f, 3.0f, 0xFFE8E4D8u);
     renderer_rect((float)(x0 + w - 7), (float)(y0 - 6), 3.0f, 3.0f,
                   0xFFE8E4D8u);
     renderer_rect((float)(x0 + 5), (float)(y0 - 5), 1.0f, 1.0f, 0xFF101014u);
     renderer_rect((float)(x0 + w - 6), (float)(y0 - 5), 1.0f, 1.0f,
                   0xFF101014u);
-
-    /* цветной гребень по шаблону — отличает типы врагов */
     renderer_rect((float)(sx - 2), (float)(y0 - 11), 4.0f, 4.0f, lite);
-
-    /* постоянная красная метка угрозы */
     renderer_rect((float)(sx - 3), (float)(y0 - 18), 6.0f, 6.0f, 0xFF0C0E14u);
     renderer_rect((float)(sx - 2), (float)(y0 - 17), 4.0f, 4.0f, 0xFFD2483Fu);
+}
+
+static void draw_edge_marker(int sx, int sy)
+{
+    int ex = sx;
+    int ey = sy;
+    if (ex < 26) { ex = 26; }
+    if (ex > 454) { ex = 454; }
+    if (ey < 30) { ey = 30; }
+    if (ey > 210) { ey = 210; }
+    renderer_rect((float)(ex - 4), (float)(ey - 4), 8.0f, 8.0f, 0xFF0C0E14u);
+    renderer_rect((float)(ex - 2), (float)(ey - 3), 4.0f, 6.0f, 0xFFD2483Fu);
+    renderer_rect((float)(ex - 3), (float)(ey - 2), 6.0f, 4.0f, 0xFFD2483Fu);
 }
 
 void world_foes_render(const TileMap *map, int cam_x, int cam_y)
@@ -222,7 +217,10 @@ void world_foes_render(const TileMap *map, int cam_x, int cam_y)
         tilemap_world_to_screen(map, g_foe[i].x, g_foe[i].y, 0.0f, &sx, &sy);
         sx += cam_x;
         sy += cam_y;
-        if (sx < -40 || sx > 520 || sy < -60 || sy > 320) { continue; }
+        if (sx < -40 || sx > 520 || sy < -60 || sy > 320) {
+            draw_edge_marker(sx, sy);
+            continue;
+        }
         draw_foe(g_foe[i].tid, sx, sy, g_foe[i].phase);
     }
 }
