@@ -1,20 +1,12 @@
 /* ============================================================================
- * main.c — ПОШАГОВАЯ ДИАГНОСТИКА загрузки + главный цикл.
- *
- * ЧТО ДЕЛАЕТ:
- *   Перед КАЖДЫМ шагом печатает "STAGE n ... press CROSS" и ждёт Крестик.
- *   После шага печатает "ok". Если на очередном шаге экран гаснет —
- *   виноват именно этот шаг. Номер виден на последней строке.
- *   Когда все шаги пройдены, запускает игру.
- *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/main.c.
- *   На PSP: нажимай КРЕСТИК, чтобы идти по шагам. Смотри, после какого
- *   шага экран станет чёрным.
+ * main.c — пошаговая диагностика + главный цикл.
  *
  * НОМЕРА ШАГОВ:
- *   1 renderer   2 input   3 audio   4 save
- *   5 game_state 6 scenes+sprites    7 main loop
+ *   1 renderer   2 input   3 audio   4 save   5 game_state
+ *   6 sprites    7 tilemap 8 scene_manager    9 main loop
+ *
+ * КАК ПОЛЬЗОВАТЬСЯ:
+ *   Файл кладётся в src/main.c. На PSP жми КРЕСТИК на каждом шаге.
  * ==========================================================================*/
 
 #include <pspkernel.h>
@@ -31,6 +23,8 @@
 #include "game/game_state.h"
 #include "game/scene_manager.h"
 #include "graphics/renderer.h"
+#include "graphics/sprite.h"
+#include "graphics/tilemap.h"
 #include "audio/audio_manager.h"
 #include "input/input_handler.h"
 #include "save/save_system.h"
@@ -43,8 +37,6 @@ PSP_HEAP_SIZE_KB(16 * 1024);
 static volatile int g_exit_request = 0;
 static volatile int g_boot_stage = 0;
 static volatile int g_frames_drawn = 0;
-
-/* --- Ожидание Крестика ------------------------------------------------------ */
 
 static void wait_cross(void)
 {
@@ -73,8 +65,6 @@ static void done(int n)
     pspDebugScreenPrintf("  stage %d ok\n", n);
 }
 
-/* --- Обработчик исключений ------------------------------------------------- */
-
 static void crash_handler(void *regs)
 {
     (void)regs;
@@ -85,8 +75,6 @@ static void crash_handler(void *regs)
         sceKernelDelayThread(1000000);
     }
 }
-
-/* --- Выход по HOME ---------------------------------------------------------- */
 
 static int exit_callback(int arg1, int arg2, void *common)
 {
@@ -117,8 +105,6 @@ static void setup_exit_callback(void)
     }
 }
 
-/* --- Главный цикл ---------------------------------------------------------- */
-
 int main(int argc, char *argv[])
 {
     (void)argc; (void)argv;
@@ -130,7 +116,6 @@ int main(int argc, char *argv[])
     pspDebugScreenPrintf("\n");
     pspDebugScreenPrintf("  CLAIR OBSCUR PSP - STEP BOOT\n");
     pspDebugScreenPrintf("  press CROSS at each step\n");
-    pspDebugScreenPrintf("  if screen goes black, note last STAGE number\n");
 
     pspDebugInstallErrorHandler(crash_handler);
     setup_exit_callback();
@@ -147,7 +132,7 @@ int main(int argc, char *argv[])
     input_handler_init();
     done(2);
 
-    announce(3, "audio_manager_init (sound thread)");
+    announce(3, "audio_manager_init");
     g_boot_stage = 3;
     audio_manager_init();
     done(3);
@@ -162,13 +147,23 @@ int main(int argc, char *argv[])
     game_state_init();
     done(5);
 
-    announce(6, "scene_manager_init (sprites to VRAM)");
+    announce(6, "sprite_system_init (48 cells to VRAM)");
     g_boot_stage = 6;
-    scene_manager_init();
+    sprite_system_init();
     done(6);
 
-    announce(7, "enter main loop");
+    announce(7, "tilemap_system_init (12 tiles to VRAM)");
     g_boot_stage = 7;
+    tilemap_system_init();
+    done(7);
+
+    announce(8, "scene_manager_init (register scenes)");
+    g_boot_stage = 8;
+    scene_manager_init();
+    done(8);
+
+    announce(9, "enter main loop");
+    g_boot_stage = 9;
     pspDebugScreenPrintf("\n  ALL STAGES PASSED - starting game\n");
     sceKernelDelayThread(1000000);
 
@@ -179,7 +174,7 @@ int main(int argc, char *argv[])
         scene_manager_render();
         renderer_end_frame();
         g_frames_drawn++;
-        if (g_frames_drawn == 1) { g_boot_stage = 8; }
+        if (g_frames_drawn == 1) { g_boot_stage = 10; }
     }
 
     audio_manager_shutdown();
