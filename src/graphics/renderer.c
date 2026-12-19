@@ -1,15 +1,15 @@
 /* ============================================================================
  * renderer.c — ядро рендерера PSP GU (часть 1 из 2).
  *
- * ЧТО ДЕЛАЕТ:
- *   Инициализирует GU, копит спрайты в вершинный буфер, рисует примитивы.
- *   ИСПРАВЛЕНО КРИТИЧНО: загрузка изображений в VRAM больше НЕ использует
- *   sceGuCopyImage (падал на реальном PSP). Теперь пиксели пишутся
- *   напрямую в VRAM через некэшированный адрес 0x44000000 — это обычная
- *   память, GE не участвует, крах исключён.
+ * КРИТИЧЕСКОЕ ИСПРАВЛЕНИЕ ЦВЕТОВ:
+ *   Все цветовые константы проекта записаны как 0xAARRGGBB, а GU требует
+ *   0xAABBGGRR. Раньше из-за этого красный и синий были переставлены
+ *   (синий фон становился оранжевым, индиго-подсветка — красной).
+ *   Теперь конвертация делается централизованно в renderer_push() и
+ *   renderer_clear(), поэтому ВСЕ константы во всех файлах стали верными.
  *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/graphics/. Вторая половина — renderer_part2.c.
+ * ТАКЖЕ: загрузка в VRAM идёт прямой записью процессора (без sceGuCopyImage),
+ *   что убрало краш на реальном PSP.
  * ==========================================================================*/
 
 #include <pspkernel.h>
@@ -18,7 +18,6 @@
 #include <string.h>
 #include "renderer.h"
 
-/* Некэшированное зеркало VRAM в пользовательском режиме. */
 #define VRAM_CPU_UNCACHED 0x44000000u
 
 static unsigned int __attribute__((aligned(16))) g_gu_list[RENDER_LIST_SIZE];
@@ -32,6 +31,7 @@ static int g_tex_w = SPRITE_ATLAS_W;
 static int g_tex_h = SPRITE_ATLAS_H;
 static int g_ready = 0;
 
+/* Внутренний формат цвета проекта: 0xAARRGGBB. */
 unsigned int renderer_rgba(int r, int g, int b, int a)
 {
     if (r < 0) { r = 0; }
@@ -42,8 +42,16 @@ unsigned int renderer_rgba(int r, int g, int b, int a)
     if (b > 255) { b = 255; }
     if (a < 0) { a = 0; }
     if (a > 255) { a = 255; }
-    return ((unsigned int)r) | (((unsigned int)g) << 8) |
-           (((unsigned int)b) << 16) | (((unsigned int)a) << 24);
+    return (((unsigned int)a) << 24) | (((unsigned int)r) << 16) |
+           (((unsigned int)g) << 8) | ((unsigned int)b);
+}
+
+/* Перевод 0xAARRGGBB -> 0xAABBGGRR для GU. */
+static unsigned int to_gu(unsigned int c)
+{
+    return (c & 0xFF00FF00u) |
+           ((c & 0x00FF0000u) >> 16) |
+           ((c & 0x000000FFu) << 16);
 }
 
 unsigned int renderer_mix(unsigned int a, unsigned int b, int t)
@@ -52,14 +60,14 @@ unsigned int renderer_mix(unsigned int a, unsigned int b, int t)
     int br, bg, bb, ba;
     if (t < 0) { t = 0; }
     if (t > 255) { t = 255; }
-    ar = (int)(a & 0xFFu);
-    ag = (int)((a >> 8) & 0xFFu);
-    ab = (int)((a >> 16) & 0xFFu);
     aa = (int)((a >> 24) & 0xFFu);
-    br = (int)(b & 0xFFu);
-    bg = (int)((b >> 8) & 0xFFu);
-    bb = (int)((b >> 16) & 0xFFu);
+    ar = (int)((a >> 16) & 0xFFu);
+    ag = (int)((a >> 8) & 0xFFu);
+    ab = (int)(a & 0xFFu);
     ba = (int)((b >> 24) & 0xFFu);
+    br = (int)((b >> 16) & 0xFFu);
+    bg = (int)((b >> 8) & 0xFFu);
+    bb = (int)(b & 0xFFu);
     return renderer_rgba((ar * (255 - t) + br * t) / 255,
                          (ag * (255 - t) + bg * t) / 255,
                          (ab * (255 - t) + bb * t) / 255,
@@ -84,12 +92,13 @@ static void renderer_push(float x, float y, float w, float h,
 {
     RenderVertex *a;
     RenderVertex *b;
+    unsigned int gu = to_gu(color);
     if (g_vertex_count + 2 > RENDER_MAX_VERTS) { renderer_flush(); }
     a = &g_vertices[g_vertex_count];
     b = &g_vertices[g_vertex_count + 1];
-    a->u = u0; a->v = v0; a->color = color;
+    a->u = u0; a->v = v0; a->color = gu;
     a->x = x;       a->y = y;       a->z = 0.0f;
-    b->u = u1; b->v = v1; b->color = color;
+    b->u = u1; b->v = v1; b->color = gu;
     b->x = x + w;   b->y = y + h;   b->z = 0.0f;
     g_vertex_count += 2;
 }
@@ -228,13 +237,10 @@ void renderer_clear(unsigned int color)
 {
     if (!g_ready || !g_in_frame) { return; }
     renderer_flush();
-    sceGuClearColor(color);
+    sceGuClearColor(to_gu(color));
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
 }
 
-/* Прямая запись пикселей в VRAM процессором, без GE.
- * Некэшированное зеркало 0x44000000 гарантирует, что данные сразу
- * попадают в память и видны графическому ядру без синхронизации кэша. */
 void renderer_upload_image(unsigned int vram_offset, int atlas_w,
                            int dx, int dy, int w, int h,
                            const unsigned int *pixels)
@@ -251,7 +257,8 @@ void renderer_upload_image(unsigned int vram_offset, int atlas_w,
     base = (volatile unsigned int *)(VRAM_CPU_UNCACHED + vram_offset);
 
     for (y = 0; y < h; y++) {
-        volatile unsigned int *row = base + (unsigned int)((dy + y) * atlas_w + dx);
+        volatile unsigned int *row =
+            base + (unsigned int)((dy + y) * atlas_w + dx);
         const unsigned int *src = pixels + (unsigned int)(y * w);
         for (x = 0; x < w; x++) {
             row[x] = src[x];
@@ -272,13 +279,14 @@ void renderer_fade(float amount)
 void renderer_flash(unsigned int color, float amount)
 {
     int a;
+    int r = (int)((color >> 16) & 0xFFu);
+    int g = (int)((color >> 8) & 0xFFu);
+    int b = (int)(color & 0xFFu);
     if (amount <= 0.0f) { return; }
     if (amount > 1.0f) { amount = 1.0f; }
     a = (int)(((float)((color >> 24) & 0xFFu)) * amount);
     renderer_rect(0.0f, 0.0f, (float)SCREEN_W, (float)SCREEN_H,
-                  renderer_rgba((int)(color & 0xFFu),
-                                (int)((color >> 8) & 0xFFu),
-                                (int)((color >> 16) & 0xFFu), a));
+                  renderer_rgba(r, g, b, a));
 }
 
 void renderer_vignette(int strength)
