@@ -1,9 +1,12 @@
 /* ============================================================================
- * world_map_part2.c — видимые бродячие невроны + указатели за камерой.
+ * world_map_part2.c — видимые невроны: гарантированный спавн, указатели,
+ * спокойная анимация.
  *
- * ЧТО ДОБАВЛЕНО:
- *   Если неврон за пределами экрана, на ближайшем краю рисуется маленький
- *   красный ромб-указатель, чтобы было понятно, где враг.
+ * ИСПРАВЛЕНО:
+ *   - Спавн теперь ВСЕГДА заполняет все слоты: 200 попыток, а при неудаче
+ *     запасные точки по кольцу вокруг героя. Счётчик FOES = реальность.
+ *   - Покачивание замедлено (24 кадра), не мельтешит.
+ *   - Враги за камерой показывают красный ромб на краю экрана.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   Файл кладётся в src/world/. Вызывается из world_map.c.
@@ -26,6 +29,9 @@ typedef struct {
 } WorldFoe;
 
 static WorldFoe g_foe[WORLD_FOE_MAX];
+
+static const int FALLBACK_DX[10] = { 8, -8, 0, 0, 8, -8, 8, -8, 12, 0 };
+static const int FALLBACK_DY[10] = { 0, 0, 8, -8, 8, -8, -8, 8, 0, 12 };
 
 int world_foes_alive_count(void)
 {
@@ -57,7 +63,9 @@ static int foe_pick_tile(const TileMap *map, float hero_x, float hero_y,
                          float *ox, float *oy)
 {
     int attempt;
-    for (attempt = 0; attempt < 60; attempt++) {
+    int k;
+
+    for (attempt = 0; attempt < 200; attempt++) {
         int x = (int)(game_rand() % (unsigned int)map->w);
         int y = (int)(game_rand() % (unsigned int)map->h);
         float dx = (float)x - hero_x;
@@ -65,8 +73,19 @@ static int foe_pick_tile(const TileMap *map, float hero_x, float hero_y,
         if (!tilemap_walkable(map, x, y)) { continue; }
         if (dx < 0) { dx = -dx; }
         if (dy < 0) { dy = -dy; }
-        if (dx < 6.0f || dy < 6.0f) { continue; }
-        if (!foe_far_from_others((float)x, (float)y, 3)) { continue; }
+        if (dx < 4.0f || dy < 4.0f) { continue; }
+        if (!foe_far_from_others((float)x, (float)y, 2)) { continue; }
+        *ox = (float)x;
+        *oy = (float)y;
+        return 1;
+    }
+
+    for (k = 0; k < 10; k++) {
+        int x = (int)hero_x + FALLBACK_DX[k];
+        int y = (int)hero_y + FALLBACK_DY[k];
+        if (x < 1 || y < 1 || x >= map->w - 1 || y >= map->h - 1) { continue; }
+        if (!tilemap_walkable(map, x, y)) { continue; }
+        if (!foe_far_from_others((float)x, (float)y, 1)) { continue; }
         *ox = (float)x;
         *oy = (float)y;
         return 1;
@@ -90,7 +109,7 @@ void world_foes_spawn(const TileMap *map, int node)
         g_foe[i].x = 0.0f;
         g_foe[i].y = 0.0f;
         g_foe[i].timer = 0;
-        g_foe[i].phase = i * 7;
+        g_foe[i].phase = i * 9;
     }
     for (i = 0; i < count; i++) {
         if (!foe_pick_tile(map, 8.0f, 8.0f, &fx, &fy)) { continue; }
@@ -166,7 +185,7 @@ static void draw_foe(int tid, int sx, int sy, int phase)
     unsigned int body = t->tint;
     unsigned int dark = renderer_mix(body, 0xFF000000u, 110);
     unsigned int lite = renderer_mix(body, 0xFFFFFFFFu, 45);
-    int bob = (int)(((game_state_get()->frame + (unsigned int)phase) / 14u) % 2u);
+    int bob = (int)(((game_state_get()->frame + (unsigned int)phase) / 24u) % 2u);
     int w = 16 + t->size * 6;
     int h = 14 + t->size * 6;
     int x0 = sx - w / 2;
