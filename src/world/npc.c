@@ -1,14 +1,11 @@
 /* ============================================================================
- * npc.c — NPC, разговоры и квесты жестралов. ФИНАЛЬНАЯ ВЕРСИЯ.
+ * npc.c — NPC, разговоры и квесты жестралов.
  *
- * ЧТО ДЕЛАЕТ:
- *   Расставляет 14 NPC по узлам мира, рисует их чиби-спрайты, ведёт разговор
- *   с печатной машинкой. Жестралы выдают квесты: принеси предмет из лавки —
- *   получи золото. Состояние квестов хранится во флагах game_state.
+ * ИСПРАВЛЕНО: метка квеста теперь крупный золотой восклицательный знак
+ *   с чёрной обводкой и подпрыгиванием — виден издалека на любом фоне.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Заменить прежний файл этим целиком.
- *   CROSS — далее, SQUARE — принять квест, TRIANGLE — сдать, CIRCLE — уйти.
+ *   Файл кладётся в src/world/. CROSS далее, SQUARE принять, TRIANGLE сдать.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -226,9 +223,7 @@ void npc_update(void)
     text = DIALOGS[NPCS[g_npc].dialog][g_line];
     len = (int)strlen(text);
     g_timer++;
-    if ((g_timer % 2) == 0 && g_reveal < len) {
-        g_reveal++;
-    }
+    if ((g_timer % 2) == 0 && g_reveal < len) { g_reveal++; }
 
     if (input_pressed(PSP_CTRL_CROSS)) {
         if (g_reveal < len) {
@@ -258,6 +253,18 @@ void npc_update(void)
     }
 }
 
+/* Крупный подпрыгивающий золотой "!" с чёрной обводкой. */
+static void draw_quest_marker(int sx, int sy, int accepted)
+{
+    int bounce = (int)((game_state_get()->frame / 10u) % 4u);
+    int my = sy - 54 + bounce;
+    unsigned int fill = accepted ? 0xFF3CB3E4u : 0xFFC9A227u;
+
+    renderer_rect((float)(sx - 4), (float)(my - 1), 8.0f, 15.0f, 0xFF10121Au);
+    renderer_rect((float)(sx - 2), (float)(my + 1), 4.0f, 7.0f, fill);
+    renderer_rect((float)(sx - 2), (float)(my + 10), 4.0f, 3.0f, fill);
+}
+
 void npc_render_world(const TileMap *map, int node, int cam_x, int cam_y)
 {
     int i;
@@ -276,8 +283,11 @@ void npc_render_world(const TileMap *map, int node, int cam_x, int cam_y)
         sprite_draw_character(NPCS[i].character, DIR_DOWN, 0,
                               (float)(sx - 16), (float)(sy - 34),
                               1.0f, 0, 0xFFD8D0C0u);
-        if (NPCS[i].quest >= 0 && npc_quest_state(NPCS[i].quest) != 2) {
-            renderer_text(sx - 4, sy - 46, 1, 0xFFC9A227u, "!");
+        if (NPCS[i].quest >= 0) {
+            int st = npc_quest_state(NPCS[i].quest);
+            if (st != 2) {
+                draw_quest_marker(sx, sy, st == 1);
+            }
         }
     }
 }
@@ -319,9 +329,9 @@ void npc_render(void)
     if (quest >= 0) {
         state = npc_quest_state(quest);
         if (state == 0) {
-            renderer_text(86, 218, 1, 0xFF8C97A3u, "SQUARE: ACCEPT QUEST");
+            renderer_text(86, 218, 1, 0xFFC9A227u, "SQUARE: ACCEPT QUEST");
         } else if (state == 1) {
-            renderer_text(86, 218, 1, 0xFF8C97A3u, QUESTS[quest].hint);
+            renderer_text(86, 218, 1, 0xFF3CB3E4u, QUESTS[quest].hint);
             renderer_text_right(460, 218, 1, 0xFFC9A227u, "TRI: DELIVER");
         } else {
             renderer_text(86, 218, 1, 0xFF3CA85Au, "QUEST COMPLETE");
