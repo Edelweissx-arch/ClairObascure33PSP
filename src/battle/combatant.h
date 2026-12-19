@@ -2,14 +2,13 @@
  * combatant.h — участники боя: герои и невроны.
  *
  * ЧТО ТУТ:
- *   Структура Combatant (HP, AP, атрибуты, статусы, Gradient, навыки),
- *   шаблоны врагов с ритмическими паттернами атак, таблица навыков.
- *   Теперь есть боссы La Peintre (id 10) и Renoir (id 11).
+ *   Структура Combatant, шаблоны 12 врагов, таблица 24 навыков.
+ *   Индексы героев совпадают с CharacterId из sprite.h.
+ *   Боссы: LAMPMASTER 8, DUELLIST 9, PAINTRESS 10, RENOIR 11.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   combatant_make_ally(&c, CHAR_MAELLE, 5);
- *   combatant_make_enemy(&c, 10, 5);   /* Художница */
- *   combatant_make_enemy(&c, 11, 5);   /* Ренуар */
+ *   combatant_make_ally(c, CHAR_MAELLE, 5)
+ *   combatant_make_enemy(c, ENEMY_PAINTRESS, 8)
  * ==========================================================================*/
 
 #ifndef CO_COMBATANT_H
@@ -55,7 +54,7 @@ typedef struct {
     int          agility;
     int          rupture;
     unsigned int tint;
-    int          size;          /* 0 малый, 1 средний, 2 босс */
+    int          size;
     CombatAttack attack[2];
 } EnemyTemplate;
 
@@ -63,7 +62,7 @@ typedef struct {
     const char *name;
     int         cost;
     int         power;
-    int         kind;           /* 0 урон, 1 лечение, 2 бафф, 3 серия */
+    int         kind;
     int         hits;
 } SkillDef;
 
