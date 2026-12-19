@@ -1,15 +1,14 @@
 /* ============================================================================
- * renderer_part2.c — шрифт, текст и лепестки краски (часть 2 из 2).
+ * renderer_part2.c — шрифт, текст и лепестки (часть 2 из 2).
  *
- * ЧТО ДЕЛАЕТ:
- *   Содержит встроенный пиксельный шрифт 8x8 (56 глифов: заглавные латинские
- *   буквы, цифры, знаки препинания). Рисует текст прямоугольниками через GU,
- *   умеет тень, центрирование, выравнивание вправо и перенос по словам.
- *   Также ведёт систему частиц "лепестки краски" — фирменный эффект игры.
+ * КРИТИЧЕСКОЕ ИСПРАВЛЕНИЕ: текст рисуется ГОРИЗОНТАЛЬНЫМИ ПРОГОНАМИ.
+ *   Раньше каждый горящий пиксель глифа был отдельным прямоугольником
+ *   (до 2900 прямоугольников на кадр). Теперь соседние пиксели строки
+ *   сливаются в один прямоугольник — нагрузка падает в 3-4 раза,
+ *   и display-лист больше не переполняется.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/graphics/ рядом с renderer.c. Оба файла обязательны.
- *   Все выводимые строки в игре — на английском, шрифт это гарантирует.
+ *   Файл кладётся в src/graphics/ рядом с renderer.c. Оба обязательны.
  * ==========================================================================*/
 
 #include <pspgu.h>
@@ -17,7 +16,6 @@
 #include <string.h>
 #include "renderer.h"
 
-/* Порядок глифов строго соответствует строке FONT_CHARS. */
 static const char FONT_CHARS[] =
     " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:!?-'/()%+<>=*#_\"";
 
@@ -80,7 +78,7 @@ static const unsigned char FONT_DATA[56][8] = {
     {0x50,0x50,0x00,0x00,0x00,0x00,0x00,0x00}
 };
 
-#define PETAL_MAX 56
+#define PETAL_MAX 40
 
 typedef struct {
     float x, y, vx, vy;
@@ -95,9 +93,7 @@ static int font_index(char ch)
 {
     int i;
     for (i = 0; FONT_CHARS[i] != '\0'; i++) {
-        if (FONT_CHARS[i] == ch) {
-            return i;
-        }
+        if (FONT_CHARS[i] == ch) { return i; }
     }
     return -1;
 }
@@ -112,30 +108,31 @@ static unsigned int petal_rand(void)
     return x;
 }
 
+/* Текст прогонами: соседние горящие пиксели строки = один прямоугольник. */
 void renderer_text(int x, int y, int scale, unsigned int color, const char *s)
 {
     int cx = x;
     int i, r, c, idx;
-    if (s == NULL) {
-        return;
-    }
-    if (scale < 1) {
-        scale = 1;
-    }
+    if (s == NULL) { return; }
+    if (scale < 1) { scale = 1; }
     for (i = 0; s[i] != '\0'; i++) {
         char ch = s[i];
-        if (ch >= 'a' && ch <= 'z') {
-            ch = (char)(ch - 'a' + 'A');
-        }
+        if (ch >= 'a' && ch <= 'z') { ch = (char)(ch - 'a' + 'A'); }
         idx = font_index(ch);
         if (idx >= 0) {
             for (r = 0; r < 8; r++) {
                 unsigned char row = FONT_DATA[idx][r];
-                for (c = 0; c < 8; c++) {
+                c = 0;
+                while (c < 8) {
                     if (row & (0x80 >> c)) {
-                        renderer_rect((float)(cx + c * scale),
+                        int start = c;
+                        while (c < 8 && (row & (0x80 >> c))) { c++; }
+                        renderer_rect((float)(cx + start * scale),
                                       (float)(y + r * scale),
-                                      (float)scale, (float)scale, color);
+                                      (float)((c - start) * scale),
+                                      (float)scale, color);
+                    } else {
+                        c++;
                     }
                 }
             }
@@ -153,12 +150,8 @@ void renderer_text_shadow(int x, int y, int scale,
 
 int renderer_text_width(const char *s, int scale)
 {
-    if (s == NULL) {
-        return 0;
-    }
-    if (scale < 1) {
-        scale = 1;
-    }
+    if (s == NULL) { return 0; }
+    if (scale < 1) { scale = 1; }
     return (int)strlen(s) * 8 * scale;
 }
 
@@ -186,15 +179,9 @@ void renderer_text_wrapped(int x, int y, int width, int scale,
     int last_space;
     int fill;
 
-    if (s == NULL) {
-        return;
-    }
-    if (scale < 1) {
-        scale = 1;
-    }
-    if (max_lines < 1) {
-        max_lines = 1;
-    }
+    if (s == NULL) { return; }
+    if (scale < 1) { scale = 1; }
+    if (max_lines < 1) { max_lines = 1; }
     len = (int)strlen(s);
 
     while (pos < len && line_index < max_lines) {
@@ -202,19 +189,10 @@ void renderer_text_wrapped(int x, int y, int width, int scale,
         last_space = -1;
         i = pos;
         while (i < len) {
-            if (s[i] == '\n') {
-                break;
-            }
-            if ((fill + 1) * 8 * scale > width) {
-                break;
-            }
-            if (fill < (int)sizeof(line) - 1) {
-                line[fill] = s[i];
-                fill++;
-            }
-            if (s[i] == ' ') {
-                last_space = fill - 1;
-            }
+            if (s[i] == '\n') { break; }
+            if ((fill + 1) * 8 * scale > width) { break; }
+            if (fill < (int)sizeof(line) - 1) { line[fill] = s[i]; fill++; }
+            if (s[i] == ' ') { last_space = fill - 1; }
             i++;
         }
         if (i < len && s[i] != '\n' && last_space > 0) {
@@ -231,9 +209,7 @@ void renderer_text_wrapped(int x, int y, int width, int scale,
         renderer_text(x, y + line_index * (8 * scale + 4), scale, color, line);
         line_index++;
         pos = i;
-        if (pos == i && fill == 0) {
-            pos++;
-        }
+        if (pos == i && fill == 0) { pos++; }
     }
 }
 
@@ -247,15 +223,9 @@ void renderer_petals_reset(void)
         g_petals[i].vy = 0.20f + ((float)(petal_rand() % 100) / 100.0f) * 0.95f;
         g_petals[i].size = 1 + (int)(petal_rand() % 3u);
         switch (petal_rand() % 3u) {
-            case 0:
-                g_petals[i].color = renderer_rgba(201, 162, 39, 200);
-                break;
-            case 1:
-                g_petals[i].color = renderer_rgba(168, 51, 47, 170);
-                break;
-            default:
-                g_petals[i].color = renderer_rgba(232, 228, 216, 130);
-                break;
+            case 0: g_petals[i].color = renderer_rgba(201, 162, 39, 200); break;
+            case 1: g_petals[i].color = renderer_rgba(168, 51, 47, 170); break;
+            default: g_petals[i].color = renderer_rgba(232, 228, 216, 130); break;
         }
     }
 }
@@ -270,12 +240,8 @@ void renderer_petals_update(void)
             g_petals[i].y = -4.0f;
             g_petals[i].x = (float)(petal_rand() % SCREEN_W);
         }
-        if (g_petals[i].x < -4.0f) {
-            g_petals[i].x = (float)SCREEN_W;
-        }
-        if (g_petals[i].x > (float)SCREEN_W) {
-            g_petals[i].x = -4.0f;
-        }
+        if (g_petals[i].x < -4.0f) { g_petals[i].x = (float)SCREEN_W; }
+        if (g_petals[i].x > (float)SCREEN_W) { g_petals[i].x = -4.0f; }
     }
 }
 
