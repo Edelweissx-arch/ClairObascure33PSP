@@ -38,7 +38,8 @@ static volatile int g_exit_request = 0;
 static volatile int g_boot_stage = 0;
 static volatile int g_frames_drawn = 0;
 
-static void crash_handler(void *regs)
+/* ВАЖНО: сигнатура должна быть PspDebugRegBlock*, не void*. */
+static void crash_handler(PspDebugRegBlock *regs)
 {
     (void)regs;
     pspDebugScreenInit();
