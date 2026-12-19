@@ -1,21 +1,20 @@
 /* ============================================================================
- * main.c — точка входа, журнал загрузки и главный цикл.
+ * main.c — ПОШАГОВАЯ ДИАГНОСТИКА загрузки + главный цикл.
  *
  * ЧТО ДЕЛАЕТ:
- *   1. Сразу выводит текстовый журнал загрузки через pspDebugScreen.
- *      Если игра упадёт на раннем этапе, журнал останется на экране и
- *      покажет последнюю выполненную строку — это и есть диагноз.
- *   2. Поднимает подсистемы по одной, логируя каждую.
- *   3. Передаёт управление GU-рендереру и крутит игровой цикл.
- *   4. При исключении печатает номер этапа и счётчик кадров.
- *
- * КАК ЧИТАТЬ ДИАГНОСТИКУ НА PSP:
- *   Журнал остановился на строке X  ->  краш в модуле, который идёт после X.
- *   Журнал дошёл до "ENTER MAIN LOOP", потом чёрный экран -> краш в кадре/GU.
- *   Появился экран EXCEPTION -> смотри boot stage и frames.
+ *   Перед КАЖДЫМ шагом печатает "STAGE n ... press CROSS" и ждёт Крестик.
+ *   После шага печатает "ok". Если на очередном шаге экран гаснет —
+ *   виноват именно этот шаг. Номер виден на последней строке.
+ *   Когда все шаги пройдены, запускает игру.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/main.c. Heap 16 МБ под пользовательский раздел PSP.
+ *   Файл кладётся в src/main.c.
+ *   На PSP: нажимай КРЕСТИК, чтобы идти по шагам. Смотри, после какого
+ *   шага экран станет чёрным.
+ *
+ * НОМЕРА ШАГОВ:
+ *   1 renderer   2 input   3 audio   4 save
+ *   5 game_state 6 scenes+sprites    7 main loop
  * ==========================================================================*/
 
 #include <pspkernel.h>
@@ -45,10 +44,33 @@ static volatile int g_exit_request = 0;
 static volatile int g_boot_stage = 0;
 static volatile int g_frames_drawn = 0;
 
-/* Печать строки журнала загрузки. */
-static void bootlog(const char *msg)
+/* --- Ожидание Крестика ------------------------------------------------------ */
+
+static void wait_cross(void)
 {
-    pspDebugScreenPrintf("  [ok] %s\n", msg);
+    SceCtrlData pad;
+    unsigned int prev = 0;
+    for (;;) {
+        sceCtrlReadBufferPositive(&pad, 1);
+        if ((pad.Buttons & PSP_CTRL_CROSS) && !(prev & PSP_CTRL_CROSS)) {
+            return;
+        }
+        prev = pad.Buttons;
+        sceDisplayWaitVblankStart();
+    }
+}
+
+static void announce(int n, const char *name)
+{
+    pspDebugScreenPrintf("\n");
+    pspDebugScreenPrintf("  STAGE %d : %s\n", n, name);
+    pspDebugScreenPrintf("  >>> press CROSS to run <<<\n");
+    wait_cross();
+}
+
+static void done(int n)
+{
+    pspDebugScreenPrintf("  stage %d ok\n", n);
 }
 
 /* --- Обработчик исключений ------------------------------------------------- */
@@ -57,10 +79,8 @@ static void crash_handler(void *regs)
 {
     (void)regs;
     pspDebugScreenPrintf("\n");
-    pspDebugScreenPrintf("  !! EXCEPTION !!\n");
-    pspDebugScreenPrintf("  boot stage : %d\n", g_boot_stage);
-    pspDebugScreenPrintf("  frames     : %d\n", g_frames_drawn);
-    pspDebugScreenPrintf("  Photograph this screen.\n");
+    pspDebugScreenPrintf("  !! EXCEPTION at stage %d, frames %d !!\n",
+                         g_boot_stage, g_frames_drawn);
     while (1) {
         sceKernelDelayThread(1000000);
     }
@@ -103,55 +123,54 @@ int main(int argc, char *argv[])
 {
     (void)argc; (void)argv;
 
-    /* Журнал загрузки ДО любой графики. Виден даже если GU упадёт. */
     pspDebugScreenInit();
     pspDebugScreenSetBackColor(0x00000000);
     pspDebugScreenSetTextColor(0x00FFFFFF);
     pspDebugScreenClear();
     pspDebugScreenPrintf("\n");
-    pspDebugScreenPrintf("  CLAIR OBSCUR PSP - BOOT LOG\n");
-    pspDebugScreenPrintf("  ---------------------------\n");
+    pspDebugScreenPrintf("  CLAIR OBSCUR PSP - STEP BOOT\n");
+    pspDebugScreenPrintf("  press CROSS at each step\n");
+    pspDebugScreenPrintf("  if screen goes black, note last STAGE number\n");
 
     pspDebugInstallErrorHandler(crash_handler);
-    bootlog("error handler");
-
     setup_exit_callback();
-    bootlog("exit callback");
-
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
-    bootlog("control");
 
+    announce(1, "renderer_init (GU + VRAM)");
     g_boot_stage = 1;
-    bootlog("renderer init ...");
     renderer_init();
-    bootlog("renderer");
+    done(1);
 
+    announce(2, "input_handler_init");
     g_boot_stage = 2;
     input_handler_init();
-    bootlog("input");
+    done(2);
 
+    announce(3, "audio_manager_init (sound thread)");
     g_boot_stage = 3;
     audio_manager_init();
-    bootlog("audio");
+    done(3);
 
+    announce(4, "save_system_init");
     g_boot_stage = 4;
     save_system_init();
-    bootlog("save");
+    done(4);
 
+    announce(5, "game_state_init");
     g_boot_stage = 5;
     game_state_init();
-    bootlog("game state");
+    done(5);
 
+    announce(6, "scene_manager_init (sprites to VRAM)");
     g_boot_stage = 6;
-    bootlog("scene manager + sprites ...");
     scene_manager_init();
-    bootlog("scene manager");
+    done(6);
 
+    announce(7, "enter main loop");
     g_boot_stage = 7;
-    bootlog("ENTER MAIN LOOP");
-    pspDebugScreenPrintf("\n  starting in 2 sec...\n");
-    sceKernelDelayThread(2000000);
+    pspDebugScreenPrintf("\n  ALL STAGES PASSED - starting game\n");
+    sceKernelDelayThread(1000000);
 
     while (!g_exit_request) {
         input_handler_update();
