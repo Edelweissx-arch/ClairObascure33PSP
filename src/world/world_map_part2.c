@@ -1,11 +1,14 @@
 /* ============================================================================
- * world_map_part2.c — видимые бродячие невроны в мире.
+ * world_map_part2.c — видимые бродячие невроны в мире. УЛУЧШЕННАЯ ЧИТАЕМОСТЬ.
  *
- * ЧТО ДЕЛАЕТ:
- *   При входе в узел расставляет 3-5 невронов по проходимым тайлам.
- *   Они медленно бродят. Если герой подходит вплотную — начинается бой
- *   с этим шаблоном, и неврон исчезает (позже возрождается в другом месте).
- *   Рисует их цветными фигурами в стиле боевых врагов + мигающая метка.
+ * ЧТО ИЗМЕНИЛОСЬ:
+ *   - У каждого неврона чёрный контур, голова, глаза и цветной гребень —
+ *     силуэт читается на любом фоне, а не сливается с травой.
+ *   - Над головой постоянная красная ромб-метка угрозы (не мигает).
+ *   - Лёгкое покачивание корпуса, чтобы враги выглядели живыми.
+ *   - Спавн разнесён: минимум 3 тайла между врагами и 6 тайлов от героя,
+ *     поэтому они больше не сбиваются в одну кучу.
+ *   - В Акте I врагов 3, в Акте II — 4 (меньше каши на старте).
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   Файл кладётся в src/world/. Вызывается из world_map.c.
@@ -24,6 +27,7 @@ typedef struct {
     int   timer;
     int   alive;
     int   respawn;
+    int   phase;
 } WorldFoe;
 
 static WorldFoe g_foe[WORLD_FOE_MAX];
@@ -38,14 +42,36 @@ int world_foes_alive_count(void)
     return n;
 }
 
-static int foe_pick_tile(const TileMap *map, float *ox, float *oy)
+static int foe_far_from_others(float x, float y, int min_dist)
+{
+    int i;
+    for (i = 0; i < WORLD_FOE_MAX; i++) {
+        float dx;
+        float dy;
+        if (!g_foe[i].alive) { continue; }
+        dx = g_foe[i].x - x;
+        dy = g_foe[i].y - y;
+        if (dx < 0) { dx = -dx; }
+        if (dy < 0) { dy = -dy; }
+        if (dx < (float)min_dist && dy < (float)min_dist) { return 0; }
+    }
+    return 1;
+}
+
+static int foe_pick_tile(const TileMap *map, float hero_x, float hero_y,
+                         float *ox, float *oy)
 {
     int attempt;
-    for (attempt = 0; attempt < 40; attempt++) {
+    for (attempt = 0; attempt < 60; attempt++) {
         int x = (int)(game_rand() % (unsigned int)map->w);
         int y = (int)(game_rand() % (unsigned int)map->h);
+        float dx = (float)x - hero_x;
+        float dy = (float)y - hero_y;
         if (!tilemap_walkable(map, x, y)) { continue; }
-        if (x < 4 || y < 4) { continue; }
+        if (dx < 0) { dx = -dx; }
+        if (dy < 0) { dy = -dy; }
+        if (dx < 6.0f || dy < 6.0f) { continue; }
+        if (!foe_far_from_others((float)x, (float)y, 3)) { continue; }
         *ox = (float)x;
         *oy = (float)y;
         return 1;
@@ -56,7 +82,7 @@ static int foe_pick_tile(const TileMap *map, float *ox, float *oy)
 void world_foes_spawn(const TileMap *map, int node)
 {
     const WorldNode *n = world_map_node(node);
-    int count = 3 + n->act;
+    int count = (n->act >= 2) ? 4 : 3;
     int i;
     float fx = 0.0f;
     float fy = 0.0f;
@@ -69,15 +95,16 @@ void world_foes_spawn(const TileMap *map, int node)
         g_foe[i].x = 0.0f;
         g_foe[i].y = 0.0f;
         g_foe[i].timer = 0;
+        g_foe[i].phase = i * 7;
     }
     for (i = 0; i < count; i++) {
-        if (!foe_pick_tile(map, &fx, &fy)) { continue; }
+        if (!foe_pick_tile(map, 8.0f, 8.0f, &fx, &fy)) { continue; }
         g_foe[i].tid = n->enemy_min +
             (int)(game_rand() %
                   (unsigned int)(n->enemy_max - n->enemy_min + 1));
         g_foe[i].x = fx;
         g_foe[i].y = fy;
-        g_foe[i].timer = 20 + (int)(game_rand() % 60u);
+        g_foe[i].timer = 25 + (int)(game_rand() % 70u);
         g_foe[i].alive = 1;
     }
 }
@@ -101,7 +128,7 @@ void world_foes_update(const TileMap *map, float hero_x, float hero_y,
                 if (f->respawn == 0) {
                     float fx = 0.0f;
                     float fy = 0.0f;
-                    if (foe_pick_tile(map, &fx, &fy)) {
+                    if (foe_pick_tile(map, hero_x, hero_y, &fx, &fy)) {
                         f->x = fx;
                         f->y = fy;
                         f->alive = 1;
@@ -116,7 +143,7 @@ void world_foes_update(const TileMap *map, float hero_x, float hero_y,
         dy = f->y - hero_y;
         if (dx < 0.9f && dx > -0.9f && dy < 0.9f && dy > -0.9f) {
             f->alive = 0;
-            f->respawn = 400;
+            f->respawn = 420;
             if (battle_template != NULL) { *battle_template = f->tid; }
             return;
         }
@@ -138,31 +165,51 @@ void world_foes_update(const TileMap *map, float hero_x, float hero_y,
     }
 }
 
-static void draw_foe(int tid, int sx, int sy)
+static void draw_foe(int tid, int sx, int sy, int phase)
 {
     const EnemyTemplate *t = combatant_enemy_template(tid);
     unsigned int body = t->tint;
-    unsigned int dark = renderer_mix(body, 0xFF000000u, 90);
-    int w = 18 + t->size * 6;
-    int h = 16 + t->size * 6;
-    int blink = (int)((game_state_get()->frame / 20u) % 2u);
+    unsigned int dark = renderer_mix(body, 0xFF000000u, 110);
+    unsigned int lite = renderer_mix(body, 0xFFFFFFFFu, 45);
+    int bob = (int)(((game_state_get()->frame + (unsigned int)phase) / 14u) % 2u);
+    int w = 16 + t->size * 6;
+    int h = 14 + t->size * 6;
+    int x0 = sx - w / 2;
+    int y0 = sy - h + 8 - bob;
 
-    renderer_rect((float)(sx - w / 2), (float)(sy + 10), (float)w, 3.0f,
-                  0x60000000u);
-    renderer_rect((float)(sx - w / 2), (float)(sy - h + 8), (float)w,
-                  (float)h, body);
-    renderer_rect((float)(sx - w / 2), (float)(sy - h + 8), (float)w, 2.0f,
-                  dark);
-    renderer_rect((float)(sx - w / 2 + 3), (float)(sy - h + 2),
-                  (float)(w - 6), 7.0f, body);
-    renderer_rect((float)(sx - w / 2 + 4), (float)(sy - h + 4), 2.0f, 2.0f,
+    /* тень */
+    renderer_rect((float)(x0 - 1), (float)(sy + 9), (float)(w + 2), 3.0f,
+                  0x70000000u);
+
+    /* чёрный контур вокруг корпуса */
+    renderer_rect((float)(x0 - 2), (float)(y0 - 2), (float)(w + 4),
+                  (float)(h + 4), 0xFF0C0E14u);
+
+    /* корпус */
+    renderer_rect((float)x0, (float)y0, (float)w, (float)h, body);
+    renderer_rect((float)x0, (float)y0, (float)w, 2.0f, dark);
+    renderer_rect((float)x0, (float)(y0 + h - 3), (float)w, 3.0f, dark);
+    renderer_rect((float)(x0 + 2), (float)(y0 + 3), (float)(w - 4), 3.0f, lite);
+
+    /* голова */
+    renderer_rect((float)(x0 + 2), (float)(y0 - 8), (float)(w - 4), 7.0f,
+                  0xFF0C0E14u);
+    renderer_rect((float)(x0 + 3), (float)(y0 - 7), (float)(w - 6), 5.0f, body);
+
+    /* глаза: белок + зрачок, заметны издалека */
+    renderer_rect((float)(x0 + 4), (float)(y0 - 6), 3.0f, 3.0f, 0xFFE8E4D8u);
+    renderer_rect((float)(x0 + w - 7), (float)(y0 - 6), 3.0f, 3.0f,
+                  0xFFE8E4D8u);
+    renderer_rect((float)(x0 + 5), (float)(y0 - 5), 1.0f, 1.0f, 0xFF101014u);
+    renderer_rect((float)(x0 + w - 6), (float)(y0 - 5), 1.0f, 1.0f,
                   0xFF101014u);
-    renderer_rect((float)(sx + w / 2 - 6), (float)(sy - h + 4), 2.0f, 2.0f,
-                  0xFF101014u);
-    if (blink) {
-        renderer_rect((float)(sx - 2), (float)(sy - h - 6), 4.0f, 4.0f,
-                      0xFFC9A227u);
-    }
+
+    /* цветной гребень по шаблону — отличает типы врагов */
+    renderer_rect((float)(sx - 2), (float)(y0 - 11), 4.0f, 4.0f, lite);
+
+    /* постоянная красная метка угрозы */
+    renderer_rect((float)(sx - 3), (float)(y0 - 18), 6.0f, 6.0f, 0xFF0C0E14u);
+    renderer_rect((float)(sx - 2), (float)(y0 - 17), 4.0f, 4.0f, 0xFFD2483Fu);
 }
 
 void world_foes_render(const TileMap *map, int cam_x, int cam_y)
@@ -176,6 +223,6 @@ void world_foes_render(const TileMap *map, int cam_x, int cam_y)
         sx += cam_x;
         sy += cam_y;
         if (sx < -40 || sx > 520 || sy < -60 || sy > 320) { continue; }
-        draw_foe(g_foe[i].tid, sx, sy);
+        draw_foe(g_foe[i].tid, sx, sy, g_foe[i].phase);
     }
 }
