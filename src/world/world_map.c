@@ -2,9 +2,10 @@
  * world_map.c — исследование мира, переходы, энкаунтеры, видимые враги.
  *
  * ИСПРАВЛЕНО:
- *   - Камера округляется до целого пикселя и «досхлопывается» до цели,
- *     чтобы карта не рябила субпиксельной дрожью.
- *   - Видимые невроны и указатели за камерой — из world_map_part2.c.
+ *   1. ЖЁСТКАЯ ОЧИСТКА экрана в начале world_map_render непрозрачным цветом
+ *      неба — стирает любые призраки прошлых кадров.
+ *   2. Камера округляется до целого пикселя и досхлопывается до нуля.
+ *   3. Видимые невроны и указатели за камерой — world_map_part2.c.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
  *   Файл кладётся в src/world/. Обязателен также world_map_part2.c.
@@ -115,6 +116,7 @@ void world_map_init(void)
     npc_system_init();
     merchant_system_init();
     battle_system_init();
+    tilemap_system_init();
     g_node = 0;
     g_built_node = -1;
     g_travel = 0;
@@ -365,6 +367,10 @@ void world_map_render(void)
     int near_npc = npc_find_near(g_node, tx, ty);
     int near_shop = merchant_find_near(g_node, tx, ty);
     char line[80];
+
+    /* ЖЁСТКАЯ ОЧИСТКА: непрозрачный прямоугольник цвета неба
+     * стирает любые призраки и швы прошлых кадров. */
+    renderer_rect(0.0f, 0.0f, 480.0f, 272.0f, n->sky_top);
 
     renderer_gradient_v(0.0f, 0.0f, 480.0f, 272.0f, n->sky_top, n->sky_bottom);
     tilemap_render(&g_map, camx, camy);
