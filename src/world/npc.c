@@ -1,7 +1,5 @@
 /* ============================================================================
- * npc.c — NPC, разговоры, квесты жестралов.
- *
- * ЛОР: отсчёт экспедиций от 100. До 33-й ушло 67. Предыдущая — 34-я.
+ * npc.c — NPC и разговоры. Отсчёт экспедиций от 100: до 33-й ушло 67.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -11,68 +9,110 @@
 #include "npc.h"
 #include "merchant.h"
 #include "../game/game_state.h"
+#include "../game/quest.h"
+#include "../game/story.h"
 #include "../input/input_handler.h"
 #include "../audio/audio_manager.h"
 #include "../graphics/renderer.h"
 #include "../graphics/sprite.h"
 
 static const NpcDef NPCS[NPC_COUNT] = {
-    { 0,  7,  6, "ELISE",         NPC_ROLE_CITIZEN,      0, -1, CHAR_LUNE },
-    { 0, 12,  9, "TOULON",        NPC_ROLE_EXPEDITIONER, 1, -1, CHAR_GUSTAVE },
-    { 0,  6,  7, "PIERROT",       NPC_ROLE_GESTRAL,      2,  0, CHAR_MONOCO },
-    { 2, 10, 12, "SISTER VAIL",   NPC_ROLE_CITIZEN,      3, -1, CHAR_SCIEL },
-    { 2, 14,  8, "OLD CARON",     NPC_ROLE_EXPEDITIONER, 4, -1, CHAR_VERSO },
-    { 3,  8,  8, "MASTER BRAC",   NPC_ROLE_GESTRAL,      5,  1, CHAR_MONOCO },
-    { 3, 12, 10, "LITTLE TAC",    NPC_ROLE_GESTRAL,      6,  2, CHAR_MONOCO },
-    { 3, 16, 12, "GRANDIS OHM",   NPC_ROLE_GRANDIS,      7, -1, CHAR_GUSTAVE },
-    { 5,  9, 10, "ESQUIE KEEPER", NPC_ROLE_CITIZEN,      8, -1, CHAR_LUNE },
-    { 6, 11, 11, "SERGEANT DUC",  NPC_ROLE_EXPEDITIONER, 9, -1, CHAR_GUSTAVE },
-    { 7, 10,  9, "WIDOW MAREN",   NPC_ROLE_CITIZEN,      0, -1, CHAR_SCIEL },
-    { 9, 13, 12, "MASK KEEPER",   NPC_ROLE_GESTRAL,      5, -1, CHAR_MONOCO },
-    { 10, 9, 11, "USHER BELLE",   NPC_ROLE_CITIZEN,      3, -1, CHAR_LUNE },
-    { 11, 8, 10, "LAST WATCHER",  NPC_ROLE_EXPEDITIONER, 4, -1, CHAR_VERSO }
+    {  0,  9,  9, "SOPHIE",        0,  0, -1, CHAR_SCIEL },
+    {  1, 10,  9, "GUSTAVE",       2,  1, -1, CHAR_GUSTAVE },
+    {  0, 13, 10, "MARGOT",        0,  2, -1, CHAR_LUNE },
+    {  1, 13, 11, "DOCKMASTER",    2,  3, -1, CHAR_VERSO },
+    {  2,  7,  6, "ELISE",         0,  4, -1, CHAR_LUNE },
+    {  2, 12,  9, "TOULON",        2,  5, -1, CHAR_GUSTAVE },
+    {  5,  8,  8, "MASTER BRAC",   1,  6,  1, CHAR_MONOCO },
+    {  5, 12, 10, "LITTLE TAC",    1,  7,  2, CHAR_MONOCO },
+    {  4, 10, 12, "SISTER VAIL",   0,  8, -1, CHAR_SCIEL },
+    {  7,  9, 10, "ESQUIE",        3,  9, -1, CHAR_GUSTAVE },
+    {  3, 11,  8, "ARCHIVIST REN", 0, 10, -1, CHAR_LUNE },
+    {  6, 12, 11, "CLIFF WARDEN",  2, 11, -1, CHAR_VERSO },
+    {  8, 11, 11, "SERGEANT DUC",  2, 12, -1, CHAR_GUSTAVE },
+    {  5, 16, 12, "GRANDIS OHM",   3, 13, -1, CHAR_GUSTAVE },
+    {  0,  6,  7, "PIERROT",       1, 14,  0, CHAR_MONOCO },
+    { 21, 10,  9, "WIDOW MAREN",   0, 15, -1, CHAR_SCIEL },
+    {  9,  9,  9, "FERRYMAN",      0,  3, -1, CHAR_VERSO },
+    { 10, 10, 10, "GROVE KEEPER",  0,  4, -1, CHAR_LUNE },
+    { 11,  9, 11, "WEEPING MONK",  0,  8, -1, CHAR_SCIEL },
+    { 12, 11,  9, "CAVE DELVER",   2, 11, -1, CHAR_GUSTAVE },
+    { 13, 10,  8, "REEF DIVER",    0, 10, -1, CHAR_LUNE },
+    { 14, 12, 10, "ASH PILGRIM",   0,  8, -1, CHAR_SCIEL },
+    { 15,  9, 10, "LANTERN GIRL",  0,  2, -1, CHAR_MAELLE },
+    { 16, 11, 11, "HOLLOW SCRIBE", 0, 10, -1, CHAR_LUNE },
+    { 17, 10, 10, "DROWNED CANTOR",0,  8, -1, CHAR_SCIEL },
+    { 18, 12,  9, "CROSSING GUARD",2, 11, -1, CHAR_VERSO },
+    { 19,  9,  9, "WHITE HERMIT",  0, 13, -1, CHAR_GUSTAVE },
+    { 20, 11, 10, "GATE USHER",    0, 15, -1, CHAR_LUNE },
+    { 22, 10, 10, "PAINTED SCOUT", 2, 12, -1, CHAR_VERSO },
+    { 41,  9, 10, "LAST WATCHER",  2, 15, -1, CHAR_VERSO }
 };
 
 static const char *DIALOGS[NPC_DIALOG_COUNT][NPC_DIALOG_LINES] = {
+    { "You came. I was afraid you would sleep through it.",
+      "Thirty-three. I always thought it sounded young.",
+      "Take my brush. Go and be inconvenient.",
+      "Make her stop counting." },
+    { "Sixty-seven crews sailed. We are the sixty-eighth.",
+      "The canvas is stable. It will hold our weight.",
+      "Stay close, little flame. And keep the brush.",
+      "We leave at dawn. Do not be late." },
     { "THE NUMBER FELL AGAIN THIS MORNING.",
       "MY SISTER WAS THIRTY-THREE. NOW SHE IS PAINT.",
-      "GO WEST, EXPEDITIONER. THE MEADOWS REMEMBER YOU.",
-      "AND TRY NOT TO BE BRAVE. BE USEFUL." },
+      "GO WEST. THE MEADOWS REMEMBER YOU.",
+      "TRY NOT TO BE BRAVE. BE USEFUL." },
+    { "THE HARBOUR TAKES MORE THAN IT GIVES.",
+      "ONE SHIP LEFT. THE REST ARE NAMES ON A HULL.",
+      "CROSS TO THE MEADOWS WHEN YOU ARE READY.",
+      "AND DO NOT LOOK BACK AT THE GREY." },
+    { "THE MEADOWS ARE QUIET. TOO QUIET.",
+      "NEVRONS WALK HERE NOW. THEY DO NOT SLEEP.",
+      "THE WATER TO THE EAST HOLDS A JOURNAL.",
+      "BRING IT BACK. WORDS MATTER." },
     { "I MARCHED WITH THE THIRTY-FOURTH. I CAME BACK ALONE.",
-      "SIXTY-SEVEN CREWS SAILED. THEIR JOURNALS ARE STILL OUT THERE.",
-      "BRING ONE HOME AND I WILL PAY WHAT I CAN.",
+      "SIXTY-SEVEN CREWS SAILED BEFORE YOURS.",
+      "THEIR JOURNALS ARE STILL OUT THERE.",
       "WE OWE THE DEAD THEIR WORDS." },
-    { "HA! A LIVING ONE! WITH LEGS! WONDERFUL!",
-      "PIERROT PLAYS FOR COINS. PIERROT HAS NO COINS.",
-      "BRING ME A MUSIC RECORD AND I WILL PLAY LOUD.",
-      "LOUD ENOUGH FOR THE MONOLITH TO HEAR." },
-    { "WE PRAY IN COLOUR HERE. IT IS ALL WE HAVE LEFT.",
-      "OCHRE FOR MERCY. INDIGO FOR SLEEP. VERMILION FOR ANGER.",
-      "THE PAINTRESS USES ALL THREE.",
-      "SO MUST YOU." },
-    { "THE COUNT STARTED AT ONE HUNDRED. I HAVE WATCHED IT FALL.",
-      "SIXTY-SEVEN EXPEDITIONS PASSED THIS STONE. NONE RETURNED.",
-      "DO NOT COUNT YOUR YEARS. COUNT YOUR STEPS.",
-      "THAT IS THE ONLY ARITHMETIC THAT MATTERS." },
     { "BRAC KEEPS THE VILLAGE. BRAC KEEPS THE BEAT.",
       "THE DRUMS NEED WORDS FROM THE OLD MARCHES.",
       "AN EXPEDITION JOURNAL. THAT IS THE PRICE.",
-      "BRAC WILL PAY. BRAC ALWAYS PAYS." },
+      "THE CLIFFS OPEN WHEN BRAC SAYS SO." },
     { "TAC IS SMALL! TAC IS FAST! TAC WANTS SHINY!",
-      "A CHROMA CATALYST! BRIGHT! BRIGHTER THAN TAC!",
-      "BRING ONE AND TAC WILL DANCE FOR YOU.",
-      "TAC DANCES VERY BADLY. YOU WILL ENJOY IT." },
+      "A CHROMA CATALYST! BRIGHTER THAN TAC!",
+      "BRING ONE AND TAC WILL DANCE.",
+      "TAC DANCES VERY BADLY." },
+    { "WE PRAY IN COLOUR HERE.",
+      "OCHRE FOR MERCY. INDIGO FOR SLEEP.",
+      "VERMILION FOR ANGER.",
+      "THE PAINTRESS USES ALL THREE." },
+    { "I AM... SLOW. YOU ARE... QUICK.",
+      "I SWIM. THEN I FLY. THEN I CLIMB.",
+      "THE FIELD BEYOND IS FULL OF OLD FLAGS.",
+      "WALK SOFTLY. THE CANVAS IS THIN." },
+    { "PAPER OUTLASTS PAINT. BARELY.",
+      "THE FIRST JOURNAL IS FROM THE THIRTY-NINTH.",
+      "READ IT AND YOU WILL KNOW THE ROAD.",
+      "THE VILLAGE LIES SOUTH." },
+    { "THE STONE WAVE DOES NOT BREAK.",
+      "A SENTINEL KEEPS IT. IT DOES NOT TIRE.",
+      "PARRY IT. DO NOT TRADE BLOWS.",
+      "THEN THE NEST IS OPEN." },
+    { "THIS FIELD HOLDS SIXTY-SEVEN FLAGS.",
+      "ONE FOR EVERY CREW BEFORE YOURS.",
+      "THE DUELLIST STILL WALKS THE LINE.",
+      "END HIM AND THE ROAD GOES ON." },
     { "I AM... SLOW. YOU ARE... QUICK.",
       "THE DIFFERENCE... IS ONLY PAINT.",
-      "WALK SOFTLY. THE CANVAS... IS THIN HERE.",
+      "WALK SOFTLY HERE.",
       "GOODBYE... SMALL... FIRE." },
-    { "ESQUIE EATS STONES. STONES BECOME ROADS.",
-      "SWIM FIRST. THEN FLY. THEN CLIMB. THEN BREAK.",
-      "THAT IS THE ORDER OF THE WORLD.",
-      "DO NOT ARGUE WITH THE ORDER." },
-    { "THIS FIELD HOLDS SIXTY-SEVEN FLAGS.",
-      "ONE FOR EVERY CREW THAT SAILED BEFORE YOURS.",
-      "THE PAINTRESS COUNTS DOWN. SO DO WE.",
+    { "HA! A LIVING ONE! WITH LEGS!",
+      "PIERROT PLAYS FOR COINS. PIERROT HAS NONE.",
+      "BRING A MUSIC RECORD AND I PLAY LOUD.",
+      "LOUD ENOUGH FOR THE MONOLITH." },
+    { "THE COUNT STARTED AT ONE HUNDRED.",
+      "SIXTY-SEVEN PASSED THIS STONE.",
+      "DO NOT COUNT YEARS. COUNT STEPS.",
       "MAKE HER STOP." }
 };
 
@@ -86,28 +126,19 @@ static const char *ROLE_NAMES[4] = {
     "CITIZEN", "GESTRAL", "EXPEDITIONER", "GRANDIS"
 };
 
-static int g_active = 0;
-static int g_npc = -1;
-static int g_line = 0;
-static int g_reveal = 0;
-static int g_timer = 0;
+static int g_active = 0, g_npc = -1, g_line = 0, g_reveal = 0, g_timer = 0;
 static char g_status[64];
 static int g_status_timer = 0;
 
 void npc_system_init(void)
 {
-    g_active = 0;
-    g_npc = -1;
-    g_line = 0;
-    g_reveal = 0;
-    g_timer = 0;
-    g_status[0] = '\0';
-    g_status_timer = 0;
+    g_active = 0; g_npc = -1; g_line = 0; g_reveal = 0; g_timer = 0;
+    g_status[0] = '\0'; g_status_timer = 0;
 }
 
-static void npc_status(const char *text)
+static void npc_status(const char *t)
 {
-    strncpy(g_status, text, sizeof(g_status) - 1);
+    strncpy(g_status, t, sizeof(g_status) - 1);
     g_status[sizeof(g_status) - 1] = '\0';
     g_status_timer = 120;
 }
@@ -117,8 +148,7 @@ int npc_find_near(int node, int x, int y)
     int i, dx, dy;
     for (i = 0; i < NPC_COUNT; i++) {
         if (NPCS[i].node != node) { continue; }
-        dx = NPCS[i].x - x;
-        dy = NPCS[i].y - y;
+        dx = NPCS[i].x - x; dy = NPCS[i].y - y;
         if (dx < 0) { dx = -dx; }
         if (dy < 0) { dy = -dy; }
         if (dx <= 1 && dy <= 1) { return i; }
@@ -126,79 +156,79 @@ int npc_find_near(int node, int x, int y)
     return -1;
 }
 
-const char *npc_name(int index)
+const char *npc_name(int i)
 {
-    if (index < 0 || index >= NPC_COUNT) { return "STRANGER"; }
-    return NPCS[index].name;
+    if (i < 0 || i >= NPC_COUNT) { return "STRANGER"; }
+    return NPCS[i].name;
 }
 
-int npc_role(int index)
+int npc_role(int i)
 {
-    if (index < 0 || index >= NPC_COUNT) { return NPC_ROLE_CITIZEN; }
-    return NPCS[index].role;
+    if (i < 0 || i >= NPC_COUNT) { return NPC_ROLE_CITIZEN; }
+    return NPCS[i].role;
 }
 
-const char *npc_role_name(int role)
+const char *npc_role_name(int r)
 {
-    if (role < 0 || role > 3) { return "CITIZEN"; }
-    return ROLE_NAMES[role];
+    if (r < 0 || r > 3) { return "CITIZEN"; }
+    return ROLE_NAMES[r];
 }
 
-int npc_quest_state(int quest)
+int npc_quest_state(int q)
 {
-    if (quest < 0 || quest >= NPC_QUEST_COUNT) { return 0; }
-    if (game_state_flag_get(42 + quest * 2)) { return 2; }
-    if (game_state_flag_get(40 + quest * 2)) { return 1; }
+    if (q < 0 || q >= NPC_QUEST_COUNT) { return 0; }
+    if (game_state_flag_get(42 + q * 2)) { return 2; }
+    if (game_state_flag_get(40 + q * 2)) { return 1; }
     return 0;
 }
 
-void npc_quest_accept(int quest)
+void npc_quest_accept(int q)
 {
-    if (quest < 0 || quest >= NPC_QUEST_COUNT) { return; }
-    game_state_flag_set(40 + quest * 2);
+    if (q < 0 || q >= NPC_QUEST_COUNT) { return; }
+    game_state_flag_set(40 + q * 2);
     audio_play_sfx(SFX_CONFIRM);
     npc_status("QUEST ACCEPTED");
 }
 
-int npc_quest_try_complete(int quest)
+int npc_quest_try_complete(int q)
 {
-    if (quest < 0 || quest >= NPC_QUEST_COUNT) { return 0; }
-    if (npc_quest_state(quest) != 1) { return 0; }
-    if (merchant_inventory_count(QUESTS[quest].item) <= 0) {
-        npc_status(QUESTS[quest].hint);
+    if (q < 0 || q >= NPC_QUEST_COUNT) { return 0; }
+    if (npc_quest_state(q) != 1) { return 0; }
+    if (merchant_inventory_count(QUESTS[q].item) <= 0) {
+        npc_status(QUESTS[q].hint);
         audio_play_sfx(SFX_CANCEL);
         return 0;
     }
-    merchant_inventory_consume(QUESTS[quest].item, 1);
-    game_state_flag_set(42 + quest * 2);
-    game_state_add_gold(QUESTS[quest].reward);
+    merchant_inventory_consume(QUESTS[q].item, 1);
+    game_state_flag_set(42 + q * 2);
+    game_state_add_gold(QUESTS[q].reward);
     audio_play_sfx(SFX_LEVELUP);
     npc_status("QUEST COMPLETE");
     return 1;
 }
 
-const char *npc_quest_name(int quest)
+const char *npc_quest_name(int q)
 {
-    if (quest < 0 || quest >= NPC_QUEST_COUNT) { return "NONE"; }
-    return QUESTS[quest].name;
+    if (q < 0 || q >= NPC_QUEST_COUNT) { return "NONE"; }
+    return QUESTS[q].name;
 }
 
-const char *npc_quest_hint(int quest)
+const char *npc_quest_hint(int q)
 {
-    if (quest < 0 || quest >= NPC_QUEST_COUNT) { return "NONE"; }
-    return QUESTS[quest].hint;
+    if (q < 0 || q >= NPC_QUEST_COUNT) { return "NONE"; }
+    return QUESTS[q].hint;
 }
 
 void npc_start(int index)
 {
     if (index < 0 || index >= NPC_COUNT) { return; }
-    g_npc = index;
-    g_line = 0;
-    g_reveal = 0;
-    g_timer = 0;
-    g_active = 1;
-    g_status[0] = '\0';
-    g_status_timer = 0;
+    g_npc = index; g_line = 0; g_reveal = 0; g_timer = 0; g_active = 1;
+    g_status[0] = '\0'; g_status_timer = 0;
+    quest_on_talk(NPCS[index].node, index);
+    if (index == 0 && !story_active()) { story_start(STORY_SOPHIE); }
+    if (index == 1 && quest_milestone(0) && !quest_milestone(1)) {
+        story_start(STORY_DEPART);
+    }
 }
 
 int npc_conversation_active(void) { return g_active; }
@@ -206,8 +236,7 @@ int npc_conversation_active(void) { return g_active; }
 void npc_update(void)
 {
     const char *text;
-    int len;
-    int quest;
+    int len, quest;
 
     if (!g_active) { return; }
     if (g_status_timer > 0) { g_status_timer--; }
@@ -218,11 +247,9 @@ void npc_update(void)
     if ((g_timer % 2) == 0 && g_reveal < len) { g_reveal++; }
 
     if (input_pressed(PSP_CTRL_CROSS)) {
-        if (g_reveal < len) {
-            g_reveal = len;
-        } else {
-            g_line++;
-            g_reveal = 0;
+        if (g_reveal < len) { g_reveal = len; }
+        else {
+            g_line++; g_reveal = 0;
             audio_play_sfx(SFX_CURSOR);
             if (g_line >= NPC_DIALOG_LINES) {
                 g_active = 0;
@@ -235,9 +262,7 @@ void npc_update(void)
         if (input_pressed(PSP_CTRL_SQUARE) && npc_quest_state(quest) == 0) {
             npc_quest_accept(quest);
         }
-        if (input_pressed(PSP_CTRL_TRIANGLE)) {
-            npc_quest_try_complete(quest);
-        }
+        if (input_pressed(PSP_CTRL_TRIANGLE)) { npc_quest_try_complete(quest); }
     }
     if (input_pressed(PSP_CTRL_CIRCLE)) {
         g_active = 0;
@@ -250,10 +275,8 @@ static void draw_quest_marker(int sx, int sy, int accepted)
     int bounce = (int)((game_state_get()->frame / 10u) % 4u);
     int my = sy - 54 + bounce;
     unsigned int fill = accepted ? 0xFF3CB3E4u : 0xFFC9A227u;
-
-    if (my < 26) { my = 26; }
+    if (my < 40) { my = 40; }
     if (my > 226) { my = 226; }
-
     renderer_rect((float)(sx - 4), (float)(my - 1), 8.0f, 15.0f, 0xFF10121Au);
     renderer_rect((float)(sx - 2), (float)(my + 1), 4.0f, 7.0f, fill);
     renderer_rect((float)(sx - 2), (float)(my + 10), 4.0f, 3.0f, fill);
@@ -267,11 +290,9 @@ void npc_render_world(const TileMap *map, int node, int cam_x, int cam_y)
         if (NPCS[i].node != node) { continue; }
         tilemap_world_to_screen(map, (float)NPCS[i].x, (float)NPCS[i].y,
                                 0.0f, &sx, &sy);
-        sx += cam_x;
-        sy += cam_y;
+        sx += cam_x; sy += cam_y;
         if (sx < -40 || sx > 520 || sy < -60 || sy > 320) { continue; }
-        renderer_rect((float)(sx - 9), (float)(sy + 2), 18.0f, 3.0f,
-                      0x60000000u);
+        renderer_rect((float)(sx - 9), (float)(sy + 2), 18.0f, 3.0f, 0x60000000u);
         sprite_draw_character(NPCS[i].character, DIR_DOWN, 0,
                               (float)(sx - 16), (float)(sy - 34),
                               1.0f, 0, 0xFFD8D0C0u);
@@ -293,15 +314,12 @@ void npc_render(void)
     text = DIALOGS[NPCS[g_npc].dialog][g_line];
     len = (int)strlen(text);
     if (g_reveal > len) { g_reveal = len; }
-    for (i = 0; i < g_reveal && i < NPC_LINE_LEN - 1; i++) {
-        shown[i] = text[i];
-    }
+    for (i = 0; i < g_reveal && i < NPC_LINE_LEN - 1; i++) { shown[i] = text[i]; }
     shown[i] = '\0';
 
     renderer_rect(12.0f, 150.0f, 456.0f, 88.0f, 0xF010121Au);
     renderer_rect(12.0f, 150.0f, 456.0f, 1.0f, 0xFFC9A227u);
     renderer_rect(12.0f, 237.0f, 456.0f, 1.0f, 0xFFC9A227u);
-
     renderer_rect(20.0f, 158.0f, 56.0f, 72.0f, 0xFF181C24u);
     renderer_rect_outline(20.0f, 158.0f, 56.0f, 72.0f, 1.0f, 0xFFC9A227u);
     sprite_draw_character(NPCS[g_npc].character, DIR_DOWN, 0,
@@ -326,7 +344,6 @@ void npc_render(void)
     } else {
         renderer_text(86, 218, 1, 0xFF5A6068u, "CROSS: NEXT   CIRCLE: LEAVE");
     }
-
     if (g_status_timer > 0 && g_status[0] != '\0') {
         renderer_rect(140.0f, 128.0f, 200.0f, 18.0f, 0xE010121Au);
         renderer_text_center(133, 1, 0xFFC9A227u, g_status);
