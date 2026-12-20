@@ -1,15 +1,9 @@
 /* ============================================================================
- * world_map.c — исследование мира.
- *
- * ИСПРАВЛЕНО:
- *   - Камера целочисленная, с мёртвой зоной: на стоянке пиксели не дрожат.
- *   - Лепестки в мире отключены (мелькание мелких точек убрано).
- *   - Сюжет Phase 1 подключён: пролог и финал Акта I.
- *   - Легенда плейсхолдеров; тумблер маркеров — SQUARE в окне карты.
+ * world_map.c — исследование мира. Кисть и покраска тайлов УДАЛЕНЫ.
  *
  * УПРАВЛЕНИЕ:
- *   SELECT карта (в ней SQUARE — маркеры), CROSS говорить/красить,
- *   SQUARE кисть, TRIANGLE герой, L стычка, R босс, START меню, CIRCLE титул.
+ *   SELECT карта, CROSS говорить/открыть, SQUARE метки объектов,
+ *   TRIANGLE герой, L стычка, R босс, START меню, CIRCLE титул.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -64,15 +58,9 @@ static int g_cam_y = 0;
 static int g_steps = 0;
 static int g_travel = 0;
 static int g_travel_index = 0;
-static int g_brush = 0;
 static char g_msg[WORLD_MSG_LEN];
 static int g_msg_timer = 0;
 static int g_ready = 0;
-
-static const char *BRUSH_NAMES[3] = { "OCHRE", "INDIGO", "VERMILION" };
-static const int BRUSH_TILES[3] = {
-    TILE_PAINT_OCHRE, TILE_PAINT_INDIGO, TILE_PAINT_VERMILION
-};
 
 void world_map_message(const char *text)
 {
@@ -110,7 +98,6 @@ void world_map_init(void)
     g_built_node = -1;
     g_travel = 0;
     g_travel_index = 0;
-    g_brush = 0;
     g_msg[0] = '\0';
     g_msg_timer = 0;
     sprite_instance_init(&g_hero, CHAR_MAELLE, 8.0f, 8.0f);
@@ -182,6 +169,7 @@ static void world_interact(void)
     int tx = (int)(g_hero.x + 0.5f);
     int ty = (int)(g_hero.y + 0.5f);
     int index;
+    int prop;
 
     index = npc_find_near(g_node, tx, ty);
     if (index >= 0) {
@@ -194,28 +182,26 @@ static void world_interact(void)
         merchant_open(index);
         return;
     }
-    if (tilemap_prop_get(&g_map, tx, ty) == PROP_CHEST) {
+    prop = tilemap_prop_get(&g_map, tx, ty);
+    if (prop == PROP_CHEST) {
         tilemap_prop_set(&g_map, tx, ty, PROP_NONE);
         game_state_add_gold(60);
         audio_play_sfx(SFX_CHEST);
         world_map_message("CHEST OPENED  +60 GOLD");
         return;
     }
-    if (tilemap_prop_get(&g_map, tx, ty) == PROP_SIGN) {
+    if (prop == PROP_SIGN) {
         world_map_message("SIGN: THE CANVAS REMEMBERS EVERY STEP");
         audio_play_sfx(SFX_CONFIRM);
         return;
     }
-    if (tilemap_prop_get(&g_map, tx, ty) == PROP_GATE) {
+    if (prop == PROP_GATE) {
         g_travel = 1;
         g_travel_index = 0;
         audio_play_sfx(SFX_CONFIRM);
         return;
     }
-    tilemap_set(&g_map, tx, ty, BRUSH_TILES[g_brush], 0,
-                TILE_FLAG_WALK | TILE_FLAG_ENCOUNTER);
-    audio_play_sfx(SFX_PAINT);
-    world_map_message(BRUSH_NAMES[g_brush]);
+    world_map_message("NOTHING TO USE HERE");
 }
 
 static void world_update_travel(void)
@@ -248,15 +234,9 @@ static void world_update_walk(void)
     float dx = 0.0f;
     float dy = 0.0f;
     float speed = 0.07f;
-    float nx;
-    float ny;
-    float tx;
-    float ty;
+    float nx, ny, tx, ty;
     int moving = 0;
-    int gx;
-    int gy;
-    int sx;
-    int sy;
+    int gx, gy, sx, sy;
     int foe_tid = -1;
     int ax = input_analog_x();
     int ay = input_analog_y();
@@ -321,8 +301,10 @@ static void world_update_walk(void)
     }
     if (input_pressed(PSP_CTRL_CROSS)) { world_interact(); }
     if (input_pressed(PSP_CTRL_SQUARE)) {
-        g_brush = (g_brush + 1) % 3;
-        world_map_message(BRUSH_NAMES[g_brush]);
+        tilemap_set_markers(!tilemap_markers());
+        world_map_message(tilemap_markers() ? "OBJECT MARKERS ON"
+                                            : "OBJECT MARKERS OFF");
+        audio_play_sfx(SFX_CURSOR);
     }
     if (input_pressed(PSP_CTRL_TRIANGLE)) {
         g_hero.character = (g_hero.character + 1) % CHAR_COUNT;
@@ -338,26 +320,16 @@ void world_map_update(void)
 {
     if (g_msg_timer > 0) { g_msg_timer--; }
 
-    if (story_active()) {
-        story_update();
-        return;
-    }
-    if (npc_conversation_active()) {
-        npc_update();
-        return;
-    }
-    if (g_travel) {
-        world_update_travel();
-        return;
-    }
+    if (story_active()) { story_update(); return; }
+    if (npc_conversation_active()) { npc_update(); return; }
+    if (g_travel) { world_update_travel(); return; }
     world_update_walk();
 }
 
 static void world_render_travel(void)
 {
     const WorldNode *n = world_map_node(g_node);
-    int i;
-    int y;
+    int i, y;
 
     renderer_rect(90.0f, 46.0f, 300.0f, 176.0f, 0xF010121Au);
     renderer_rect_outline(90.0f, 46.0f, 300.0f, 176.0f, 1.0f, 0xFFC9A227u);
@@ -385,12 +357,12 @@ static void world_render_travel(void)
 void world_map_render(void)
 {
     const WorldNode *n = world_map_node(g_node);
-    int sx;
-    int sy;
+    int sx, sy;
     int tx = (int)(g_hero.x + 0.5f);
     int ty = (int)(g_hero.y + 0.5f);
     int near_npc = npc_find_near(g_node, tx, ty);
     int near_shop = merchant_find_near(g_node, tx, ty);
+    int prop = tilemap_prop_get(&g_map, tx, ty);
     char line[96];
 
     renderer_rect(0.0f, 0.0f, 480.0f, 272.0f, n->sky_top);
@@ -419,7 +391,7 @@ void world_map_render(void)
     if (tilemap_markers()) {
         renderer_rect(0.0f, 226.0f, 480.0f, 12.0f, 0xB0080A10u);
         renderer_text(6, 228, 1, 0xFF8C97A3u,
-                      "T TREE B BUSH R ROCK F FLWR H HOUSE C CHEST G GATE");
+                      "MARKED: H HOUSE   C CHEST   ? SIGN   G GATE");
     }
 
     renderer_rect(0.0f, 240.0f, 480.0f, 32.0f, 0xD0080A10u);
@@ -429,14 +401,17 @@ void world_map_render(void)
     } else if (near_shop >= 0) {
         snprintf(line, sizeof(line), "CROSS: TRADE WITH %s",
                  merchant_name(near_shop));
-    } else {
-        snprintf(line, sizeof(line), "TILE %d,%d  %s  BRUSH %s", tx, ty,
+    } else if (prop != PROP_NONE) {
+        snprintf(line, sizeof(line), "TILE %d,%d  %s  AT %s", tx, ty,
                  tilemap_tile_name(tilemap_get(&g_map, tx, ty)),
-                 BRUSH_NAMES[g_brush]);
+                 tilemap_prop_name(prop));
+    } else {
+        snprintf(line, sizeof(line), "TILE %d,%d  %s", tx, ty,
+                 tilemap_tile_name(tilemap_get(&g_map, tx, ty)));
     }
     renderer_text(6, 246, 1, 0xFF8C97A3u, line);
     renderer_text(6, 258, 1, 0xFF5A6068u,
-                  "SELECT MAP  L FIGHT  R BOSS  SQ BRUSH  TRI HERO");
+                  "SELECT MAP  SQ MARKS  L FIGHT  R BOSS  TRI HERO");
 
     if (g_travel) { world_render_travel(); }
     if (npc_conversation_active()) { npc_render(); }
