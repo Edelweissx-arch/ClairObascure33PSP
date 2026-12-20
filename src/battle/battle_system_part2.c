@@ -1,15 +1,9 @@
 /* ============================================================================
- * battle_system_part2.c — ввод и отрисовка боя (часть 2 из 3).
- *
- * ДОБАВЛЕНО:
- *   - Числовые индикаторы HP/AP рядом с полосами юнитов
- *   - Всплывающие числа урона/лечения (battle_draw_numbers)
- *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/battle/. Обязательны battle_system.c и part3.
+ * battle_system_part2.c — ввод и отрисовка боя. Команда PAINT удалена.
  * ==========================================================================*/
 
 #include <pspctrl.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include "battle_system.h"
@@ -71,7 +65,6 @@ static void draw_timeline(void)
     BattleState *b = battle_state();
     Combatant *c;
     int i;
-    int x = 4;
 
     renderer_rect(0.0f, 0.0f, 480.0f, 22.0f, 0xD0080A10u);
     renderer_rect(0.0f, 21.0f, 480.0f, 1.0f, 0xFFC9A227u);
@@ -79,9 +72,9 @@ static void draw_timeline(void)
     for (i = 0; i < b->order_count; i++) {
         c = battle_get(b->order[i]);
         if (c == NULL) { continue; }
-        renderer_rect((float)(x + 40 + i * 26), 4.0f, 22.0f, 14.0f,
+        renderer_rect((float)(44 + i * 26), 4.0f, 22.0f, 14.0f,
                       (i == b->order_pos) ? 0xFFC9A227u : 0xFF2A2E38u);
-        renderer_text(x + 44 + i * 26, 7, 1,
+        renderer_text(48 + i * 26, 7, 1,
                       (c->side == CT_ALLY) ? 0xFFE8E4D8u : 0xFFA8332Fu,
                       (c->side == CT_ALLY) ? "A" : "E");
     }
@@ -91,19 +84,18 @@ static void draw_timeline(void)
 static void draw_commands(void)
 {
     BattleState *b = battle_state();
-    int i;
-    int x;
+    int i, x;
 
     renderer_rect(0.0f, 214.0f, 480.0f, 58.0f, 0xE0080A10u);
     renderer_rect(0.0f, 214.0f, 480.0f, 1.0f, 0xFFC9A227u);
     for (i = 0; i < BCMD_COUNT; i++) {
-        x = 6 + i * 79;
+        x = 6 + i * 94;
         if (i == b->command && b->phase == BP_COMMAND) {
-            renderer_rect((float)x, 222.0f, 74.0f, 14.0f, 0x6027A2C9u);
-            renderer_rect_outline((float)x, 222.0f, 74.0f, 14.0f, 1.0f,
+            renderer_rect((float)x, 222.0f, 88.0f, 14.0f, 0x6027A2C9u);
+            renderer_rect_outline((float)x, 222.0f, 88.0f, 14.0f, 1.0f,
                                   0xFFC9A227u);
         }
-        renderer_text(x + 4, 226, 1,
+        renderer_text(x + 6, 226, 1,
                       (i == b->command) ? 0xFFE8E4D8u : 0xFF8C97A3u,
                       battle_command_name(i));
     }
@@ -117,15 +109,14 @@ static void draw_commands(void)
 static void draw_reaction(void)
 {
     BattleState *b = battle_state();
-    int i;
+    int i, width;
     int remain = b->react_timer;
-    int width;
     const char *label = "CIRCLE";
 
     if (b->react_kind == REACT_DODGE) { label = "CROSS"; }
     if (b->react_kind == REACT_JUMP) { label = "TRIANGLE"; }
 
-    renderer_rect(90.0f, 96.0f, 300.0f, 74.0f, 0xE010121Au);
+    renderer_rect(90.0f, 96.0f, 300.0f, 74.0f, 0xF010121Au);
     renderer_rect_outline(90.0f, 96.0f, 300.0f, 74.0f, 1.0f, 0xFFC9A227u);
     renderer_text_center(104, 1, 0xFFE8E4D8u, b->react_name);
     renderer_text_center(120, 2, 0xFFC9A227u, label);
@@ -155,15 +146,13 @@ void battle_render(void)
 {
     BattleState *b = battle_state();
     Combatant *c;
-    int i;
-    int x;
-    int y;
+    int i, x, y;
     char line[64];
 
+    renderer_rect(0.0f, 0.0f, 480.0f, 272.0f, 0xFF06070Au);
     renderer_gradient_v(0.0f, 0.0f, 480.0f, 272.0f,
                         b->is_boss ? 0xFF2A1430u : 0xFF1B2A4Au,
                         0xFF06070Au);
-    renderer_petals_draw();
     draw_timeline();
 
     for (i = 0; i < b->enemy_count; i++) {
@@ -181,12 +170,9 @@ void battle_render(void)
         draw_unit(c, 300 + i * 56, 140, b->current == i);
     }
 
-    if (b->phase == BP_PAINT) {
-        battle_grid_render(b->cursor_x, b->cursor_y, b->pigment, 1);
-    }
     if (b->phase == BP_SKILL) {
         c = battle_current();
-        renderer_rect(200.0f, 60.0f, 260.0f, 92.0f, 0xE010121Au);
+        renderer_rect(200.0f, 60.0f, 260.0f, 92.0f, 0xF010121Au);
         renderer_rect_outline(200.0f, 60.0f, 260.0f, 92.0f, 1.0f, 0xFFC9A227u);
         if (c != NULL) {
             for (i = 0; i < COMBATANT_SKILLS; i++) {
@@ -206,7 +192,7 @@ void battle_render(void)
         renderer_text_center(120, 3, 0xFFE8E4D8u, "DEGRADE");
     }
     if (b->phase == BP_VICTORY || b->phase == BP_DEFEAT) {
-        renderer_rect(80.0f, 90.0f, 320.0f, 90.0f, 0xE810121Au);
+        renderer_rect(80.0f, 90.0f, 320.0f, 90.0f, 0xF010121Au);
         renderer_rect_outline(80.0f, 90.0f, 320.0f, 90.0f, 1.0f, 0xFFC9A227u);
         renderer_text_center(102, 2,
                              (b->phase == BP_VICTORY) ? 0xFF3CA85Au
@@ -218,17 +204,14 @@ void battle_render(void)
         renderer_text_center(156, 1, 0xFF8C97A3u, "CROSS: CONTINUE");
     }
 
-    /* Всплывающие числа рисуем ПОСЛЕ всего, чтобы были поверх */
     battle_draw_numbers();
-
     draw_commands();
 }
 
 static void battle_cycle_target(int dir)
 {
     BattleState *b = battle_state();
-    int i;
-    int idx;
+    int i, idx;
     for (i = 0; i < ENEMY_SLOTS; i++) {
         idx = b->target + dir;
         if (idx < BATTLE_ENEMY_OFFSET) {
@@ -246,13 +229,11 @@ void battle_handle_input(void)
 {
     BattleState *b = battle_state();
     Combatant *c = battle_current();
-    int owner;
 
     if (b->phase == BP_VICTORY || b->phase == BP_DEFEAT) {
         if (input_pressed(PSP_CTRL_CROSS) || input_pressed(PSP_CTRL_CIRCLE)) {
             b->active = 0;
-            game_state_request((b->phase == BP_VICTORY) ? GS_WORLD
-                                                        : GS_TITLE);
+            game_state_request((b->phase == BP_VICTORY) ? GS_WORLD : GS_TITLE);
         }
         return;
     }
@@ -312,41 +293,6 @@ void battle_handle_input(void)
             }
         }
         if (input_pressed(PSP_CTRL_CIRCLE)) { b->phase = BP_COMMAND; }
-        return;
-    }
-    if (b->phase == BP_PAINT) {
-        if (input_repeat(PSP_CTRL_LEFT) && b->cursor_x > 0) { b->cursor_x--; }
-        if (input_repeat(PSP_CTRL_RIGHT) && b->cursor_x < GRID_W - 1) {
-            b->cursor_x++;
-        }
-        if (input_repeat(PSP_CTRL_UP) && b->cursor_y > 0) { b->cursor_y--; }
-        if (input_repeat(PSP_CTRL_DOWN) && b->cursor_y < GRID_H - 1) {
-            b->cursor_y++;
-        }
-        if (input_pressed(PSP_CTRL_RTRIGGER)) {
-            b->pigment = PIG_OCHRE + (b->pigment % 3);
-        }
-        if (input_pressed(PSP_CTRL_CROSS)) {
-            owner = (b->cursor_y < 3) ? GRID_OWNER_ENEMY : GRID_OWNER_ALLY;
-            if (battle_grid_paint(b->cursor_x, b->cursor_y, b->pigment,
-                                  owner)) {
-                audio_play_sfx(SFX_PAINT);
-                battle_message("PIGMENT APPLIED");
-            } else {
-                audio_play_sfx(SFX_CANCEL);
-                battle_message("NOT ENOUGH CHROMA");
-            }
-        }
-        if (input_pressed(PSP_CTRL_SQUARE)) {
-            if (battle_grid_erase(b->cursor_x, b->cursor_y)) {
-                audio_play_sfx(SFX_CANCEL);
-            }
-        }
-        if (input_pressed(PSP_CTRL_CIRCLE)) { b->phase = BP_COMMAND; }
-        if (input_pressed(PSP_CTRL_START)) {
-            b->phase = BP_RESOLVE;
-            b->timer = 20;
-        }
     }
 }
 
@@ -354,13 +300,11 @@ void battle_scene_enter(void)
 {
     battle_state()->pending_skill = -1;
     audio_play_music(battle_state()->is_boss ? MUSIC_BOSS : MUSIC_BATTLE);
-    renderer_petals_reset();
     input_clear();
 }
 
 void battle_scene_update(void)
 {
-    renderer_petals_update();
     battle_update_numbers();
     battle_system_update();
 }
