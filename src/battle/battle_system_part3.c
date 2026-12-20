@@ -1,15 +1,16 @@
 /* ============================================================================
  * battle_system_part3.c — реакция и главный цикл боя (часть 3 из 3).
  *
- * ЧТО ДЕЛАЕТ:
- *   Ведёт телеграф атаки врага, окно парирования 18 кадров (0.30 с),
- *   серии до 5 ударов, идеальные серии и Riposte. Крутит фазовый автомат.
+ * ИСПРАВЛЕНО: удалены BP_PAINT и все вызовы battle_grid_* — механика
+ *   рисования вырезана из проекта. Добавлены числа урона по партии и
+ *   числа урона Riposte.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/battle/. Обязательны также battle_system.c и part2.
+ *   Файл кладётся в src/battle/. Обязательны battle_system.c и part2.
  * ==========================================================================*/
 
 #include <pspctrl.h>
+#include <stddef.h>
 #include <string.h>
 #include "battle_system.h"
 #include "../game/game_state.h"
@@ -72,29 +73,41 @@ static void battle_finish_reaction(void)
     Combatant *victim = battle_get(b->react_target);
     Combatant *foe = battle_get(b->react_enemy);
     int riposte;
+    int dealt;
+    int ei;
     int i;
 
     if (victim != NULL && b->react_damage > 0) {
-        combatant_damage(victim, b->react_damage);
+        dealt = combatant_damage(victim, b->react_damage);
         combatant_add_gradient(victim, 5);
+        if (dealt > 0) {
+            battle_spawn_number(300.0f + (float)b->react_target * 56.0f,
+                                120.0f, dealt, 0xFFFF4040u);
+        }
     }
-    if (b->react_perfect == b->react_hits && foe != NULL) {
+
+    if (b->react_hits > 0 && b->react_perfect == b->react_hits && foe != NULL) {
         riposte = (victim != NULL) ? (victim->might * 2 + 12) : 20;
-        combatant_damage(foe, riposte);
+        dealt = combatant_damage(foe, riposte);
         combatant_add_rupture(foe, 25);
         if (victim != NULL) {
             combatant_add_ap(victim, 2);
             combatant_add_gradient(victim, 14);
         }
-        battle_grid_gain(2);
         audio_play_sfx(SFX_PERFECT);
         battle_message("RIPOSTE");
+        ei = b->react_enemy - BATTLE_ENEMY_OFFSET;
+        if (ei < 0) { ei = 0; }
+        battle_spawn_number(20.0f + (float)ei * 62.0f,
+                            20.0f + (float)((ei % 2) * 12),
+                            dealt, 0xFFFFD040u);
     } else if (b->react_miss > 0) {
         audio_play_sfx(SFX_HIT);
         battle_message("THE BLADE LANDS");
     } else {
         battle_message("GUARDED");
     }
+
     for (i = 0; i < b->party_count; i++) {
         combatant_clear_guard(&b->party[i]);
     }
@@ -138,12 +151,12 @@ void battle_update_reaction(void)
     if (b->react_timer <= 0) { return; }
 
     remaining = b->react_timer;
+
     if (pressed_any) {
         if (pressed_correct && remaining >= 5 && remaining <= 13) {
             b->react_perfect++;
             b->last_result = 1;
             audio_play_sfx_pitch(SFX_PARRY, b->react_perfect - 1);
-            battle_grid_gain(1);
         } else if (pressed_correct) {
             b->react_good++;
             b->react_damage += (b->react_power * 40) / 100;
@@ -199,6 +212,7 @@ void battle_system_update(void)
                 b->phase = BP_TURN_START;
             }
             break;
+
         case BP_TURN_START:
             if (b->order_count <= 0) { battle_build_order(); }
             if (b->order_pos >= b->order_count) {
@@ -219,12 +233,13 @@ void battle_system_update(void)
                 b->phase = BP_COMMAND;
             }
             break;
+
         case BP_COMMAND:
         case BP_TARGET:
         case BP_SKILL:
-        case BP_PAINT:
             battle_handle_input();
             break;
+
         case BP_RESOLVE:
         case BP_ENEMY_RESOLVE:
         case BP_GRADIENT:
@@ -233,17 +248,21 @@ void battle_system_update(void)
                 if (!battle_check_end()) { battle_next_turn(); }
             }
             break;
+
         case BP_ENEMY_TELEGRAPH:
             if (b->timer > 0) { b->timer--; }
             if (b->timer == 0) { b->phase = BP_REACTION; }
             break;
+
         case BP_REACTION:
             battle_update_reaction();
             break;
+
         case BP_VICTORY:
         case BP_DEFEAT:
             battle_handle_input();
             break;
+
         default:
             b->phase = BP_TURN_START;
             break;
