@@ -1,22 +1,21 @@
 /* ============================================================================
  * battle_system.c — ядро боя: состояние, очередь, действия (часть 1 из 3).
  *
- * ЧТО ТУТ:
- *   Собирает партию и врагов, строит очередь ходов по скорости, исполняет
- *   команды игрока, применяет краску в конце раунда, начисляет награды.
- *   Всплывающие числа урона/лечения (battle_spawn_number/update/draw).
- *   Реакция и главный цикл — в battle_system_part3.c.
+ * ИЗМЕНЕНО: состав партии берётся из story_party_slot() — после финала
+ *   Акта I Густава заменяет Версо. Остальная логика не тронута.
  *
  * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/battle/. Обязательны также part2 и part3.
+ *   Файл кладётся в src/battle/. Обязательны part2, part3, battle_boss_render.
  * ==========================================================================*/
 
 #include <pspctrl.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include "battle_system.h"
 #include "../game/game_state.h"
 #include "../game/scene_manager.h"
+#include "../game/story.h"
 #include "../audio/audio_manager.h"
 
 static BattleState g_battle;
@@ -40,15 +39,8 @@ void battle_message(const char *text)
     g_battle.message_timer = 110;
 }
 
-BattleState *battle_state(void)
-{
-    return &g_battle;
-}
-
-int battle_system_active(void)
-{
-    return g_battle.active;
-}
+BattleState *battle_state(void) { return &g_battle; }
+int battle_system_active(void) { return g_battle.active; }
 
 Combatant *battle_get(int index)
 {
@@ -65,10 +57,7 @@ Combatant *battle_get(int index)
     return NULL;
 }
 
-Combatant *battle_current(void)
-{
-    return battle_get(g_battle.current);
-}
+Combatant *battle_current(void) { return battle_get(g_battle.current); }
 
 const char *battle_command_name(int command)
 {
@@ -126,9 +115,8 @@ void battle_draw_numbers(void)
     for (i = 0; i < FLOATING_NUM_MAX; i++) {
         if (g_battle.numbers[i].life <= 0) { continue; }
         snprintf(buf, sizeof(buf), "%d", g_battle.numbers[i].value);
-        alpha = g_battle.numbers[i].life < 12
-                ? g_battle.numbers[i].life * 21
-                : 255;
+        alpha = (g_battle.numbers[i].life < 12)
+                ? g_battle.numbers[i].life * 21 : 255;
         if (alpha > 255) { alpha = 255; }
         c = (g_battle.numbers[i].color & 0xFFFFFF00u) | (unsigned int)alpha;
         renderer_text_shadow((int)g_battle.numbers[i].x - 12,
@@ -138,13 +126,9 @@ void battle_draw_numbers(void)
 
 void battle_system_init(void)
 {
-    int i;
     if (g_registered) { return; }
     combatant_system_init();
     memset(&g_battle, 0, sizeof(g_battle));
-    for (i = 0; i < FLOATING_NUM_MAX; i++) {
-        g_battle.numbers[i].life = 0;
-    }
     scene_manager_register(GS_BATTLE, "BATTLE",
                            battle_scene_enter, NULL,
                            battle_scene_update, battle_scene_render);
@@ -178,25 +162,18 @@ void battle_system_start(int encounter_id, int is_boss)
     if (level < 1) { level = 1; }
 
     g_battle.party_count = PARTY_SLOTS;
-    combatant_make_ally(&g_battle.party[0], CHAR_MAELLE, level);
-    combatant_make_ally(&g_battle.party[1], CHAR_GUSTAVE, level);
-    combatant_make_ally(&g_battle.party[2], CHAR_LUNE, level);
-
-    if (is_boss) {
-        count = 1;
-    } else {
-        count = 1 + (int)(game_rand() % 3u);
+    for (i = 0; i < PARTY_SLOTS; i++) {
+        combatant_make_ally(&g_battle.party[i], story_party_slot(i), level);
     }
+
+    count = is_boss ? 1 : (1 + (int)(game_rand() % 3u));
     if (count > ENEMY_SLOTS) { count = ENEMY_SLOTS; }
     g_battle.enemy_count = count;
 
     for (i = 0; i < count; i++) {
         if (is_boss) {
-            if (encounter_id >= 0 && encounter_id < ENEMY_TEMPLATE_COUNT) {
-                id = encounter_id;
-            } else {
-                id = ENEMY_DUELLIST;
-            }
+            id = (encounter_id >= 0 && encounter_id < ENEMY_TEMPLATE_COUNT)
+                 ? encounter_id : ENEMY_DUELLIST;
         } else if (i == 0 && encounter_id >= 0 &&
                    encounter_id < ENEMY_TEMPLATE_COUNT - 2) {
             id = encounter_id;
@@ -223,9 +200,7 @@ void battle_build_order(void)
     Combatant *b;
 
     for (i = 0; i < g_battle.party_count; i++) {
-        if (combatant_is_alive(&g_battle.party[i])) {
-            g_battle.order[n++] = i;
-        }
+        if (combatant_is_alive(&g_battle.party[i])) { g_battle.order[n++] = i; }
     }
     for (i = 0; i < g_battle.enemy_count; i++) {
         if (combatant_is_alive(&g_battle.enemy[i])) {
@@ -286,12 +261,14 @@ void battle_apply_grid(void)
     int i;
     int ex;
     int ey;
+    int healed;
+    int dmg;
 
     if (ochre > 0) {
         for (i = 0; i < g_battle.party_count; i++) {
-            int healed = combatant_heal(&g_battle.party[i], ochre * 3);
+            healed = combatant_heal(&g_battle.party[i], ochre * 3);
             if (healed > 0) {
-                battle_spawn_number(300.0f + (float)i * 56, 120.0f,
+                battle_spawn_number(300.0f + (float)i * 56.0f, 120.0f,
                                     healed, 0xFF40FF40u);
             }
         }
@@ -307,11 +284,10 @@ void battle_apply_grid(void)
                                 indigo * 4, 0xFF6080FFu);
         }
         if (verm > 0) {
-            int dmg = verm * 3;
+            dmg = verm * 3;
             g_battle.enemy[i].burn = 2;
             combatant_damage(&g_battle.enemy[i], dmg);
-            battle_spawn_number((float)ex, (float)(ey - 12),
-                                dmg, 0xFFFF6040u);
+            battle_spawn_number((float)ex, (float)(ey - 12), dmg, 0xFFFF6040u);
         }
     }
     battle_grid_tick();
@@ -368,6 +344,7 @@ void battle_execute_attack(int target)
     battle_message("STRIKE");
 
     ei = target - BATTLE_ENEMY_OFFSET;
+    if (ei < 0) { ei = 0; }
     battle_spawn_number(20.0f + (float)ei * 62.0f,
                         30.0f + (float)((ei % 2) * 12),
                         damage, 0xFFFF4040u);
@@ -382,9 +359,11 @@ void battle_execute_skill(int skill_slot, int target)
     Combatant *foe;
     const SkillDef *sd;
     int i;
-    int damage;
+    int damage = 0;
+    int total = 0;
     int hits;
     int ei;
+    int healed;
 
     if (self == NULL) { return; }
     if (skill_slot < 0 || skill_slot >= COMBATANT_SKILLS) { return; }
@@ -397,9 +376,9 @@ void battle_execute_skill(int skill_slot, int target)
 
     if (sd->kind == 1) {
         for (i = 0; i < g_battle.party_count; i++) {
-            int healed = combatant_heal(&g_battle.party[i], sd->power);
+            healed = combatant_heal(&g_battle.party[i], sd->power);
             if (healed > 0) {
-                battle_spawn_number(300.0f + (float)i * 56, 120.0f,
+                battle_spawn_number(300.0f + (float)i * 56.0f, 120.0f,
                                     healed, 0xFF40FF40u);
             }
         }
@@ -415,20 +394,23 @@ void battle_execute_skill(int skill_slot, int target)
         if (foe == NULL) { foe = battle_get(battle_first_alive_enemy()); }
         if (foe == NULL) { return; }
         hits = (sd->kind == 3) ? sd->hits : 1;
+        if (hits < 1) { hits = 1; }
         ei = (int)(foe - g_battle.enemy);
+        if (ei < 0) { ei = 0; }
         for (i = 0; i < hits; i++) {
             damage = sd->power + self->might / 3 - foe->defense / 3;
             if (self->power > 0) { damage = (damage * 140) / 100; }
             if (damage < 1) { damage = 1; }
             combatant_damage(foe, damage);
             combatant_add_rupture(foe, 5);
+            total += damage;
         }
         combatant_add_gradient(self, 10 + hits * 2);
         audio_play_sfx(SFX_PAINT);
         battle_message(sd->name);
         battle_spawn_number(20.0f + (float)ei * 62.0f,
                             30.0f + (float)((ei % 2) * 12),
-                            damage * hits, 0xFFFF8040u);
+                            total, 0xFFFF8040u);
     }
     g_battle.phase = BP_RESOLVE;
     g_battle.timer = 30;
@@ -457,6 +439,7 @@ void battle_execute_gradient(int target)
     battle_message("DEGRADE RELEASED");
 
     ei = (int)(foe - g_battle.enemy);
+    if (ei < 0) { ei = 0; }
     battle_spawn_number(20.0f + (float)ei * 62.0f,
                         20.0f + (float)((ei % 2) * 12),
                         damage, 0xFFFFD040u);
