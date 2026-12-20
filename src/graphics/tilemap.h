@@ -1,16 +1,13 @@
 /* ============================================================================
- * tilemap.h — изометрическая карта: ромбы 32x16 из атласа + слой объектов.
+ * tilemap.h — изометрическая карта: ромбы 32x16 + слой объектов.
  *
- * ПОЧЕМУ НЕТ ДРОЖАНИЯ:
- *   Тайл = ОДИН текстурированный квад. Раньше было 16 полос по 1 px,
- *   GE-лист переполнялся и рвал картинку. Теперь ~1 квад на тайл.
- *   Геометрия ромба запечена в атлас: ширина строки 2*(2*d+1), сумма = 256
- *   = площадь ромба 32x16 -> тайлы стыкуются без щелей и нахлёстов.
+ * ГЕОМЕТРИЯ БЕЗ ШВОВ:
+ *   8 строк по 2 px. Строка r: d = (r<4)? r : 7-r;  half = 4*d+2.
+ *   Сумма площадей = 256 = площадь ромба 32x16 -> идеальная стыковка.
+ *   Все координаты целые, узор считается от (x,y) тайла.
  *
- * ПОД ТВОИ ТЕКСТУРЫ:
- *   tilemap_upload_tile_cell(tile, variant, rgba32x16)
- *   tilemap_upload_prop_cell(prop, rgba48x48)
- *   Кладёшь свою картинку в ячейку — вся карта сразу с новым артом.
+ * ОБЪЕКТЫ (prop) — плейсхолдеры под будущий арт: дерево, куст, камень,
+ *   цветы, дом, сундук, указатель, ворота, камыш, пень.
  * ==========================================================================*/
 
 #ifndef CO_TILEMAP_H
@@ -22,8 +19,6 @@
 
 #define TILE_W          32
 #define TILE_H          16
-#define TILE_VARIANTS   4
-#define PROP_CELL       48
 
 enum {
     TILE_VOID = 0, TILE_GRASS, TILE_STONE, TILE_WATER, TILE_SAND, TILE_WOOD,
@@ -72,10 +67,6 @@ void tilemap_set_markers(int on);
 
 const char *tilemap_tile_name(int tile);
 const char *tilemap_prop_name(int prop);
-
-/* Замена арта: rgba = 0xAARRGGBB, размер строго ячейки. */
-void tilemap_upload_tile_cell(int tile, int variant, const unsigned int *rgba);
-void tilemap_upload_prop_cell(int prop, const unsigned int *rgba);
 
 /* Реализовано в tilemap_part2.c */
 void tilemap_generate_hub(TileMap *map, int variant);
