@@ -1,22 +1,17 @@
 /* ============================================================================
- * tilemap.c — атлас ромбов + объектов, отрисовка одним квадом на элемент.
+ * tilemap.c — ромбы геометрией, без текстур и без швов.
  *
- * КЛЮЧ К СТАБИЛЬНОЙ КАРТИНКЕ:
- *   1. Один квад на тайл вместо 16 полос -> GE-лист не переполняется.
- *   2. Все координаты целые, вариант тайла считается от (x,y) карты.
- *   3. Порядок по диагоналям x+y, без теней и обводок у земли.
+ * ПОЧЕМУ СТАБИЛЬНО:
+ *   1. 8 полос по 2 px на тайл (было 16 по 1 px) — GE-лист не переполняется.
+ *   2. half = 4*d+2 даёт точную стыковку: ни щелей, ни нахлёстов.
+ *   3. Никаких обращений к VRAM-атласу — этот путь на прошивке глючил.
+ *   4. Узор от (x,y) тайла, не от экрана -> ничего не «кипит» при скролле.
+ *   5. Мягкая светотень (14%/22%) — нет полосатости.
  * ==========================================================================*/
 
 #include <stddef.h>
-#include <string.h>
 #include "tilemap.h"
 #include "renderer.h"
-
-#define TILE_COLS   8
-#define PROP_COLS   5
-#define WALL_CELL   10
-#define BADGE_BASE  11
-#define BADGE_SIZE  14
 
 static const unsigned int TILE_COLORS[TILE_COUNT] = {
     0xFF0A0A10u, 0xFF3E7A4Eu, 0xFF7C746Eu, 0xFF255A80u,
@@ -34,267 +29,14 @@ static const char *PROP_NAMES[PROP_COUNT] = {
     "CHEST", "SIGN", "GATE", "REEDS", "STUMP"
 };
 
-/* 3x5 глифы для бейджей: T B R F H C ? G W S */
-static const unsigned char BADGE_GLYPH[10][5] = {
-    {7,2,2,2,2}, {6,5,6,5,6}, {6,5,6,5,5}, {7,4,6,4,4}, {5,5,7,5,5},
-    {3,4,4,4,3}, {6,1,2,0,2}, {3,4,5,5,3}, {5,5,5,7,5}, {3,4,2,1,6}
+static const char PROP_TAG[PROP_COUNT] = {
+    ' ', 'T', 'B', 'R', 'F', 'H', 'C', '?', 'G', 'W', 'S'
 };
 
 static int g_ready = 0;
 static int g_markers = 1;
-static unsigned int g_tile_cell[TILE_W * TILE_H];
-static unsigned int g_prop_cell[PROP_CELL * PROP_CELL];
 
-static unsigned int texel(unsigned int c)
-{
-    return (c & 0xFF00FF00u) | ((c & 0x00FF0000u) >> 16) |
-           ((c & 0x000000FFu) << 16);
-}
-
-static int iround(float v)
-{
-    return (int)(v >= 0.0f ? v + 0.5f : v - 0.5f);
-}
-
-static unsigned int tile_hash(int x, int y)
-{
-    unsigned int h = (unsigned int)x * 73856093u;
-    h ^= (unsigned int)y * 19349663u;
-    h ^= h >> 13;
-    return h;
-}
-
-/* --- построение ячейки тайла ---------------------------------------------- */
-
-static void tput(int x, int y, unsigned int c)
-{
-    if (x < 0 || x >= TILE_W || y < 0 || y >= TILE_H) { return; }
-    g_tile_cell[y * TILE_W + x] = texel(c);
-}
-
-static void tspan(int y, int x0, int w, unsigned int c)
-{
-    int i;
-    for (i = 0; i < w; i++) { tput(x0 + i, y, c); }
-}
-
-static void build_tile_cell(int tile, int variant)
-{
-    unsigned int base = TILE_COLORS[tile];
-    unsigned int lite = renderer_mix(base, 0xFFFFFFFFu, 26);
-    unsigned int dark = renderer_mix(base, 0xFF000000u, 42);
-    unsigned int h;
-    int r, d, half;
-    unsigned int c;
-    int ox, oy;
-    int col, row, index;
-
-    memset(g_tile_cell, 0, sizeof(g_tile_cell));
-
-    for (r = 0; r < TILE_H; r++) {
-        d = (r < 8) ? r : (15 - r);
-        half = 2 * d + 1;
-        if (r < 5) { c = lite; }
-        else if (r > 10) { c = dark; }
-        else { c = base; }
-        tspan(r, 16 - half, half * 2, c);
-    }
-
-    h = (unsigned int)(variant * 2654435761u) ^ (unsigned int)(tile * 40503u);
-
-    if (tile == TILE_GRASS || tile == TILE_SAND || tile == TILE_FLOWER) {
-        if (variant > 0) {
-            ox = (int)(h % 9u) - 4;
-            oy = (int)((h >> 4) % 5u) - 2;
-            tspan(8 + oy, 16 + ox, 2, renderer_mix(base, 0xFF000000u, 70));
-        }
-    }
-    if (tile == TILE_FLOWER) {
-        unsigned int fc = (variant & 1) ? 0xFFE4C24Au : 0xFFE8E4D8u;
-        tspan(7, 13, 2, fc); tspan(8, 13, 2, fc);
-        tspan(9, 18, 2, fc); tspan(10, 18, 2, fc);
-    }
-    if (tile == TILE_WATER) {
-        tspan(6, 10, 12, renderer_mix(base, 0xFFFFFFFFu, 55));
-        tspan(10, 12, 8, renderer_mix(base, 0xFFFFFFFFu, 32));
-    }
-    if (tile == TILE_PATH) {
-        tspan(8, 14, 4, renderer_mix(base, 0xFFFFFFFFu, 18));
-    }
-    if (tile == TILE_PAINT_OCHRE || tile == TILE_PAINT_INDIGO ||
-        tile == TILE_PAINT_VERMILION) {
-        tspan(7, 14, 4, renderer_mix(base, 0xFFFFFFFFu, 70));
-        tspan(8, 14, 4, renderer_mix(base, 0xFFFFFFFFu, 70));
-    }
-
-    index = tile * TILE_VARIANTS + variant;
-    col = index % TILE_COLS;
-    row = index / TILE_COLS;
-    renderer_upload_image(VRAM_TILE_OFFSET, TILE_ATLAS_W,
-                          col * TILE_W, row * TILE_H,
-                          TILE_W, TILE_H, g_tile_cell);
-}
-
-/* --- построение ячейки объекта -------------------------------------------- */
-
-static void pput(int x, int y, unsigned int c)
-{
-    if (x < 0 || x >= PROP_CELL || y < 0 || y >= PROP_CELL) { return; }
-    g_prop_cell[y * PROP_CELL + x] = texel(c);
-}
-
-static void pr(int x, int y, int w, int h, unsigned int c)
-{
-    int i, j;
-    for (j = 0; j < h; j++) {
-        for (i = 0; i < w; i++) { pput(x + i, y + j, c); }
-    }
-}
-
-static void upload_prop_index(int index)
-{
-    int col = index % PROP_COLS;
-    int row = index / PROP_COLS;
-    renderer_upload_image(VRAM_FX_OFFSET, FX_ATLAS_W,
-                          col * PROP_CELL, row * PROP_CELL,
-                          PROP_CELL, PROP_CELL, g_prop_cell);
-}
-
-static void build_prop_cell(int prop)
-{
-    unsigned int ink = 0xFF0C0E14u;
-    int cx = 24;
-    int cy = 40;
-
-    memset(g_prop_cell, 0, sizeof(g_prop_cell));
-
-    switch (prop) {
-        case PROP_TREE:
-            pr(cx - 3, cy - 12, 6, 14, ink);
-            pr(cx - 2, cy - 11, 4, 12, 0xFF6B4A2Au);
-            pr(cx - 12, cy - 30, 24, 12, ink);
-            pr(cx - 11, cy - 29, 22, 10, 0xFF2E6B3Fu);
-            pr(cx - 8, cy - 37, 16, 9, ink);
-            pr(cx - 7, cy - 36, 14, 7, 0xFF3E8A52u);
-            pr(cx - 4, cy - 42, 8, 6, 0xFF4FA363u);
-            break;
-        case PROP_BUSH:
-            pr(cx - 10, cy - 12, 20, 13, ink);
-            pr(cx - 9, cy - 11, 18, 11, 0xFF2E6B3Fu);
-            pr(cx - 6, cy - 16, 12, 6, 0xFF3E8A52u);
-            break;
-        case PROP_ROCK:
-            pr(cx - 9, cy - 11, 18, 12, ink);
-            pr(cx - 8, cy - 10, 16, 10, 0xFF7C746Eu);
-            pr(cx - 5, cy - 15, 10, 6, 0xFF948C84u);
-            pr(cx - 8, cy - 2, 16, 2, 0xFF55504Cu);
-            break;
-        case PROP_FLOWERS:
-            pr(cx - 6, cy - 5, 3, 3, 0xFFE4C24Au);
-            pr(cx + 1, cy - 8, 3, 3, 0xFFD2483Fu);
-            pr(cx + 4, cy - 2, 3, 3, 0xFFE8E4D8u);
-            break;
-        case PROP_HOUSE:
-            pr(cx - 16, cy - 28, 32, 30, ink);
-            pr(cx - 15, cy - 27, 30, 28, 0xFFB9A98Cu);
-            pr(cx - 18, cy - 36, 36, 10, ink);
-            pr(cx - 17, cy - 35, 34, 8, 0xFFA8332Fu);
-            pr(cx - 4, cy - 14, 8, 15, 0xFF4A3A28u);
-            pr(cx - 12, cy - 22, 6, 6, 0xFF3CB3E4u);
-            pr(cx + 6, cy - 22, 6, 6, 0xFF3CB3E4u);
-            break;
-        case PROP_CHEST:
-            pr(cx - 9, cy - 12, 18, 13, ink);
-            pr(cx - 8, cy - 11, 16, 11, 0xFF8A6236u);
-            pr(cx - 8, cy - 11, 16, 3, 0xFFC9A227u);
-            pr(cx - 1, cy - 7, 2, 4, 0xFFC9A227u);
-            break;
-        case PROP_SIGN:
-            pr(cx - 1, cy - 14, 2, 15, 0xFF6B4A2Au);
-            pr(cx - 9, cy - 24, 18, 11, ink);
-            pr(cx - 8, cy - 23, 16, 9, 0xFFB9A98Cu);
-            pr(cx - 5, cy - 20, 10, 1, 0xFF4A3A28u);
-            pr(cx - 5, cy - 17, 7, 1, 0xFF4A3A28u);
-            break;
-        case PROP_GATE:
-            pr(cx - 13, cy - 30, 5, 31, ink);
-            pr(cx + 8, cy - 30, 5, 31, ink);
-            pr(cx - 12, cy - 29, 3, 29, 0xFF6E7F8Cu);
-            pr(cx + 9, cy - 29, 3, 29, 0xFF6E7F8Cu);
-            pr(cx - 13, cy - 34, 26, 6, ink);
-            pr(cx - 12, cy - 33, 24, 4, 0xFF2FA39Au);
-            break;
-        case PROP_REEDS:
-            pr(cx - 6, cy - 16, 2, 17, 0xFF3E8A52u);
-            pr(cx - 1, cy - 21, 2, 22, 0xFF4FA363u);
-            pr(cx + 4, cy - 14, 2, 15, 0xFF3E8A52u);
-            break;
-        case PROP_STUMP:
-            pr(cx - 7, cy - 9, 14, 10, ink);
-            pr(cx - 6, cy - 8, 12, 8, 0xFF6B4A2Au);
-            pr(cx - 6, cy - 8, 12, 2, 0xFFA07C4Eu);
-            break;
-        default:
-            break;
-    }
-    upload_prop_index(prop - 1);
-}
-
-static void build_wall_cell(void)
-{
-    unsigned int base = TILE_COLORS[TILE_WALL];
-    int cx = 24;
-    int cy = 40;
-
-    memset(g_prop_cell, 0, sizeof(g_prop_cell));
-    pr(cx - 15, cy - 22, 30, 15, base);
-    pr(cx - 15, cy - 22, 30, 2, renderer_mix(base, 0xFFFFFFFFu, 30));
-    pr(cx - 15, cy - 9, 30, 2, renderer_mix(base, 0xFF000000u, 45));
-    pr(cx - 15, cy - 22, 2, 15, renderer_mix(base, 0xFF000000u, 30));
-    pr(cx + 13, cy - 22, 2, 15, renderer_mix(base, 0xFF000000u, 30));
-    upload_prop_index(WALL_CELL);
-}
-
-static void build_badge_cell(int prop)
-{
-    const unsigned char *g = BADGE_GLYPH[prop - 1];
-    int r, c;
-
-    memset(g_prop_cell, 0, sizeof(g_prop_cell));
-    pr(0, 0, BADGE_SIZE, BADGE_SIZE, 0xFF0C0E14u);
-    pr(1, 1, BADGE_SIZE - 2, BADGE_SIZE - 2, 0xFF1B2A4Au);
-    pr(1, 1, BADGE_SIZE - 2, 1, 0xFFC9A227u);
-    pr(1, BADGE_SIZE - 2, BADGE_SIZE - 2, 1, 0xFFC9A227u);
-    pr(1, 1, 1, BADGE_SIZE - 2, 0xFFC9A227u);
-    pr(BADGE_SIZE - 2, 1, 1, BADGE_SIZE - 2, 0xFFC9A227u);
-    for (r = 0; r < 5; r++) {
-        for (c = 0; c < 3; c++) {
-            if (g[r] & (4 >> c)) {
-                pr(4 + c * 2, 2 + r * 2, 2, 2, 0xFFE4C24Au);
-            }
-        }
-    }
-    upload_prop_index(BADGE_BASE + prop - 1);
-}
-
-/* --- публичное ------------------------------------------------------------- */
-
-void tilemap_system_init(void)
-{
-    int t, v, p;
-    if (g_ready) { return; }
-    if (!renderer_is_ready()) { return; }
-    for (t = 0; t < TILE_COUNT; t++) {
-        for (v = 0; v < TILE_VARIANTS; v++) { build_tile_cell(t, v); }
-    }
-    for (p = 1; p < PROP_COUNT; p++) {
-        build_prop_cell(p);
-        build_badge_cell(p);
-    }
-    build_wall_cell();
-    g_ready = 1;
-}
-
+void tilemap_system_init(void) { g_ready = 1; }
 int  tilemap_system_ready(void) { return g_ready; }
 int  tilemap_markers(void) { return g_markers; }
 void tilemap_set_markers(int on) { g_markers = on ? 1 : 0; }
@@ -311,30 +53,17 @@ const char *tilemap_prop_name(int prop)
     return PROP_NAMES[prop];
 }
 
-void tilemap_upload_tile_cell(int tile, int variant, const unsigned int *rgba)
+static int iround(float v)
 {
-    int index, col, row, i;
-    if (rgba == NULL) { return; }
-    if (tile < 0 || tile >= TILE_COUNT) { return; }
-    if (variant < 0 || variant >= TILE_VARIANTS) { return; }
-    for (i = 0; i < TILE_W * TILE_H; i++) { g_tile_cell[i] = texel(rgba[i]); }
-    index = tile * TILE_VARIANTS + variant;
-    col = index % TILE_COLS;
-    row = index / TILE_COLS;
-    renderer_upload_image(VRAM_TILE_OFFSET, TILE_ATLAS_W,
-                          col * TILE_W, row * TILE_H,
-                          TILE_W, TILE_H, g_tile_cell);
+    return (int)(v >= 0.0f ? v + 0.5f : v - 0.5f);
 }
 
-void tilemap_upload_prop_cell(int prop, const unsigned int *rgba)
+static unsigned int tile_hash(int x, int y)
 {
-    int i;
-    if (rgba == NULL) { return; }
-    if (prop < 1 || prop >= PROP_COUNT) { return; }
-    for (i = 0; i < PROP_CELL * PROP_CELL; i++) {
-        g_prop_cell[i] = texel(rgba[i]);
-    }
-    upload_prop_index(prop - 1);
+    unsigned int h = (unsigned int)x * 73856093u;
+    h ^= (unsigned int)y * 19349663u;
+    h ^= h >> 13;
+    return h;
 }
 
 void tilemap_init(TileMap *map, int w, int h)
@@ -383,8 +112,7 @@ int tilemap_flags_at(const TileMap *map, int x, int y)
 
 int tilemap_walkable(const TileMap *map, int x, int y)
 {
-    int f;
-    int p;
+    int f, p;
     if (map == NULL) { return 0; }
     if (x < 0 || x >= map->w || y < 0 || y >= map->h) { return 0; }
     p = map->prop[y * map->w + x];
@@ -429,15 +157,174 @@ void tilemap_screen_to_world(const TileMap *map, int sx, int sy,
     *wy = (fy / 8.0f - fx / 16.0f) * 0.5f;
 }
 
-static void cell_uv(int index, int cols, int size, int w, int h,
-                    float *u0, float *v0, float *u1, float *v1)
+/* --- ромб: 8 полос по 2 px, точная стыковка ------------------------------- */
+
+static void draw_diamond(int tile, int cx, int cy, int tx, int ty)
 {
-    int col = index % cols;
-    int row = index / cols;
-    *u0 = (float)(col * size);
-    *v0 = (float)(row * size);
-    *u1 = *u0 + (float)w;
-    *v1 = *v0 + (float)h;
+    unsigned int base = TILE_COLORS[tile];
+    unsigned int lite = renderer_mix(base, 0xFFFFFFFFu, 14);
+    unsigned int dark = renderer_mix(base, 0xFF000000u, 22);
+    int top = cy - 8;
+    int r, d, half;
+    unsigned int c;
+    unsigned int h;
+    int ox, oy;
+
+    for (r = 0; r < 8; r++) {
+        d = (r < 4) ? r : (7 - r);
+        half = 4 * d + 2;
+        if (r < 2) { c = lite; }
+        else if (r > 5) { c = dark; }
+        else { c = base; }
+        renderer_rect((float)(cx - half), (float)(top + r * 2),
+                      (float)(half * 2), 2.0f, c);
+    }
+
+    h = tile_hash(tx, ty);
+
+    if (tile == TILE_GRASS || tile == TILE_SAND) {
+        if ((h & 3u) == 0u) {
+            ox = (int)((h >> 4) & 7u) - 3;
+            oy = (int)((h >> 8) & 3u) - 1;
+            renderer_rect((float)(cx + ox), (float)(cy + oy), 2.0f, 1.0f,
+                          renderer_mix(base, 0xFF000000u, 45));
+        }
+    }
+    if (tile == TILE_FLOWER) {
+        unsigned int fc = (h & 1u) ? 0xFFE4C24Au : 0xFFE8E4D8u;
+        renderer_rect((float)(cx - 4), (float)(cy - 1), 2.0f, 2.0f, fc);
+        renderer_rect((float)(cx + 2), (float)(cy + 1), 2.0f, 2.0f, fc);
+    }
+    if (tile == TILE_WATER) {
+        renderer_rect((float)(cx - 6), (float)(cy - 2), 12.0f, 1.0f,
+                      renderer_mix(base, 0xFFFFFFFFu, 40));
+        renderer_rect((float)(cx - 3), (float)(cy + 3), 8.0f, 1.0f,
+                      renderer_mix(base, 0xFFFFFFFFu, 22));
+    }
+    if (tile == TILE_PATH) {
+        renderer_rect((float)(cx - 3), (float)(cy), 6.0f, 1.0f,
+                      renderer_mix(base, 0xFFFFFFFFu, 16));
+    }
+    if (tile == TILE_WALL) {
+        renderer_rect((float)(cx - 15), (float)(cy - 22), 30.0f, 15.0f, base);
+        renderer_rect((float)(cx - 15), (float)(cy - 22), 30.0f, 2.0f,
+                      renderer_mix(base, 0xFFFFFFFFu, 26));
+        renderer_rect((float)(cx - 15), (float)(cy - 9), 30.0f, 2.0f,
+                      renderer_mix(base, 0xFF000000u, 40));
+        renderer_rect((float)(cx - 15), (float)(cy - 22), 2.0f, 15.0f,
+                      renderer_mix(base, 0xFF000000u, 28));
+        renderer_rect((float)(cx + 13), (float)(cy - 22), 2.0f, 15.0f,
+                      renderer_mix(base, 0xFF000000u, 28));
+    }
+}
+
+/* --- объекты -------------------------------------------------------------- */
+
+static void draw_prop(int prop, int cx, int cy)
+{
+    unsigned int ink = 0xFF0C0E14u;
+
+    switch (prop) {
+        case PROP_TREE:
+            renderer_rect((float)(cx - 3), (float)(cy - 12), 6.0f, 14.0f, ink);
+            renderer_rect((float)(cx - 2), (float)(cy - 11), 4.0f, 12.0f,
+                          0xFF6B4A2Au);
+            renderer_rect((float)(cx - 12), (float)(cy - 30), 24.0f, 12.0f, ink);
+            renderer_rect((float)(cx - 11), (float)(cy - 29), 22.0f, 10.0f,
+                          0xFF2E6B3Fu);
+            renderer_rect((float)(cx - 8), (float)(cy - 37), 16.0f, 9.0f, ink);
+            renderer_rect((float)(cx - 7), (float)(cy - 36), 14.0f, 7.0f,
+                          0xFF3E8A52u);
+            renderer_rect((float)(cx - 4), (float)(cy - 42), 8.0f, 6.0f,
+                          0xFF4FA363u);
+            break;
+        case PROP_BUSH:
+            renderer_rect((float)(cx - 10), (float)(cy - 12), 20.0f, 13.0f, ink);
+            renderer_rect((float)(cx - 9), (float)(cy - 11), 18.0f, 11.0f,
+                          0xFF2E6B3Fu);
+            renderer_rect((float)(cx - 6), (float)(cy - 16), 12.0f, 6.0f,
+                          0xFF3E8A52u);
+            break;
+        case PROP_ROCK:
+            renderer_rect((float)(cx - 9), (float)(cy - 11), 18.0f, 12.0f, ink);
+            renderer_rect((float)(cx - 8), (float)(cy - 10), 16.0f, 10.0f,
+                          0xFF7C746Eu);
+            renderer_rect((float)(cx - 5), (float)(cy - 15), 10.0f, 6.0f,
+                          0xFF948C84u);
+            renderer_rect((float)(cx - 8), (float)(cy - 2), 16.0f, 2.0f,
+                          0xFF55504Cu);
+            break;
+        case PROP_FLOWERS:
+            renderer_rect((float)(cx - 6), (float)(cy - 5), 3.0f, 3.0f,
+                          0xFFE4C24Au);
+            renderer_rect((float)(cx + 1), (float)(cy - 8), 3.0f, 3.0f,
+                          0xFFD2483Fu);
+            renderer_rect((float)(cx + 4), (float)(cy - 2), 3.0f, 3.0f,
+                          0xFFE8E4D8u);
+            break;
+        case PROP_HOUSE:
+            renderer_rect((float)(cx - 16), (float)(cy - 28), 32.0f, 30.0f, ink);
+            renderer_rect((float)(cx - 15), (float)(cy - 27), 30.0f, 28.0f,
+                          0xFFB9A98Cu);
+            renderer_rect((float)(cx - 18), (float)(cy - 36), 36.0f, 10.0f, ink);
+            renderer_rect((float)(cx - 17), (float)(cy - 35), 34.0f, 8.0f,
+                          0xFFA8332Fu);
+            renderer_rect((float)(cx - 4), (float)(cy - 14), 8.0f, 15.0f,
+                          0xFF4A3A28u);
+            renderer_rect((float)(cx - 12), (float)(cy - 22), 6.0f, 6.0f,
+                          0xFF3CB3E4u);
+            renderer_rect((float)(cx + 6), (float)(cy - 22), 6.0f, 6.0f,
+                          0xFF3CB3E4u);
+            break;
+        case PROP_CHEST:
+            renderer_rect((float)(cx - 9), (float)(cy - 12), 18.0f, 13.0f, ink);
+            renderer_rect((float)(cx - 8), (float)(cy - 11), 16.0f, 11.0f,
+                          0xFF8A6236u);
+            renderer_rect((float)(cx - 8), (float)(cy - 11), 16.0f, 3.0f,
+                          0xFFC9A227u);
+            renderer_rect((float)(cx - 1), (float)(cy - 7), 2.0f, 4.0f,
+                          0xFFC9A227u);
+            break;
+        case PROP_SIGN:
+            renderer_rect((float)(cx - 1), (float)(cy - 14), 2.0f, 15.0f,
+                          0xFF6B4A2Au);
+            renderer_rect((float)(cx - 9), (float)(cy - 24), 18.0f, 11.0f, ink);
+            renderer_rect((float)(cx - 8), (float)(cy - 23), 16.0f, 9.0f,
+                          0xFFB9A98Cu);
+            renderer_rect((float)(cx - 5), (float)(cy - 20), 10.0f, 1.0f,
+                          0xFF4A3A28u);
+            renderer_rect((float)(cx - 5), (float)(cy - 17), 7.0f, 1.0f,
+                          0xFF4A3A28u);
+            break;
+        case PROP_GATE:
+            renderer_rect((float)(cx - 13), (float)(cy - 30), 5.0f, 31.0f, ink);
+            renderer_rect((float)(cx + 8), (float)(cy - 30), 5.0f, 31.0f, ink);
+            renderer_rect((float)(cx - 12), (float)(cy - 29), 3.0f, 29.0f,
+                          0xFF6E7F8Cu);
+            renderer_rect((float)(cx + 9), (float)(cy - 29), 3.0f, 29.0f,
+                          0xFF6E7F8Cu);
+            renderer_rect((float)(cx - 13), (float)(cy - 34), 26.0f, 6.0f, ink);
+            renderer_rect((float)(cx - 12), (float)(cy - 33), 24.0f, 4.0f,
+                          0xFF2FA39Au);
+            break;
+        case PROP_REEDS:
+            renderer_rect((float)(cx - 6), (float)(cy - 16), 2.0f, 17.0f,
+                          0xFF3E8A52u);
+            renderer_rect((float)(cx - 1), (float)(cy - 21), 2.0f, 22.0f,
+                          0xFF4FA363u);
+            renderer_rect((float)(cx + 4), (float)(cy - 14), 2.0f, 15.0f,
+                          0xFF3E8A52u);
+            break;
+        case PROP_STUMP:
+            renderer_rect((float)(cx - 7), (float)(cy - 9), 14.0f, 10.0f, ink);
+            renderer_rect((float)(cx - 6), (float)(cy - 8), 12.0f, 8.0f,
+                          0xFF6B4A2Au);
+            renderer_rect((float)(cx - 6), (float)(cy - 8), 12.0f, 2.0f,
+                          0xFFA07C4Eu);
+            break;
+        default:
+            break;
+    }
 }
 
 static int badge_wanted(int prop)
@@ -446,15 +333,29 @@ static int badge_wanted(int prop)
             prop == PROP_SIGN || prop == PROP_GATE) ? 1 : 0;
 }
 
+static void draw_badge(int prop, int cx, int cy)
+{
+    char tag[2];
+    int bx = cx + 10;
+    int by = cy - 30;
+
+    tag[0] = PROP_TAG[prop];
+    tag[1] = '\0';
+    renderer_rect((float)(bx - 1), (float)(by - 1), 11.0f, 11.0f, 0xFF0C0E14u);
+    renderer_rect((float)bx, (float)by, 9.0f, 9.0f, 0xFF1B2A4Au);
+    renderer_rect_outline((float)bx, (float)by, 9.0f, 9.0f, 1.0f, 0xFFC9A227u);
+    renderer_text(bx + 1, by + 1, 1, 0xFFE4C24Au, tag);
+}
+
+/* --- карта ---------------------------------------------------------------- */
+
 void tilemap_render(const TileMap *map, int cam_x, int cam_y)
 {
-    int sum, x, y, sx, sy, tile, prop, maxsum, variant;
-    float u0, v0, u1, v1;
+    int sum, x, y, sx, sy, tile, prop, maxsum;
 
-    if (map == NULL || !g_ready) { return; }
+    if (map == NULL) { return; }
     maxsum = (map->w - 1) + (map->h - 1);
 
-    renderer_texture_begin(VRAM_TILE_OFFSET, TILE_ATLAS_W, TILE_ATLAS_H);
     for (sum = 0; sum <= maxsum; sum++) {
         for (x = 0; x < map->w; x++) {
             y = sum - x;
@@ -464,52 +365,23 @@ void tilemap_render(const TileMap *map, int cam_x, int cam_y)
             tilemap_world_to_screen(map, (float)x, (float)y, 0.0f, &sx, &sy);
             sx += cam_x;
             sy += cam_y;
-            if (sx < -40 || sx > 520 || sy < -48 || sy > 320) { continue; }
-            variant = (int)((tile_hash(x, y) >> 8) & 3u);
-            cell_uv(tile * TILE_VARIANTS + variant, TILE_COLS, TILE_W,
-                    TILE_W, TILE_H, &u0, &v0, &u1, &v1);
-            renderer_textured_rect((float)(sx - 16), (float)(sy - 8),
-                                   32.0f, 16.0f, u0, v0, u1, v1,
-                                   0xFFFFFFFFu, 0);
+            if (sx < -34 || sx > 514 || sy < -40 || sy > 312) { continue; }
+            draw_diamond(tile, sx, sy, x, y);
         }
     }
-    renderer_texture_end();
 
-    renderer_texture_begin(VRAM_FX_OFFSET, FX_ATLAS_W, FX_ATLAS_H);
     for (sum = 0; sum <= maxsum; sum++) {
         for (x = 0; x < map->w; x++) {
             y = sum - x;
             if (y < 0 || y >= map->h) { continue; }
-            tile = map->tiles[y * map->w + x];
             prop = map->prop[y * map->w + x];
-            if (tile != TILE_WALL && prop == PROP_NONE) { continue; }
+            if (prop == PROP_NONE) { continue; }
             tilemap_world_to_screen(map, (float)x, (float)y, 0.0f, &sx, &sy);
             sx += cam_x;
             sy += cam_y;
-            if (sx < -60 || sx > 540 || sy < -90 || sy > 340) { continue; }
-
-            if (tile == TILE_WALL) {
-                cell_uv(WALL_CELL, PROP_COLS, PROP_CELL, PROP_CELL, PROP_CELL,
-                        &u0, &v0, &u1, &v1);
-                renderer_textured_rect((float)(sx - 24), (float)(sy - 40),
-                                       48.0f, 48.0f, u0, v0, u1, v1,
-                                       0xFFFFFFFFu, 0);
-            }
-            if (prop != PROP_NONE) {
-                cell_uv(prop - 1, PROP_COLS, PROP_CELL, PROP_CELL, PROP_CELL,
-                        &u0, &v0, &u1, &v1);
-                renderer_textured_rect((float)(sx - 24), (float)(sy - 40),
-                                       48.0f, 48.0f, u0, v0, u1, v1,
-                                       0xFFFFFFFFu, 0);
-                if (g_markers && badge_wanted(prop)) {
-                    cell_uv(BADGE_BASE + prop - 1, PROP_COLS, PROP_CELL,
-                            BADGE_SIZE, BADGE_SIZE, &u0, &v0, &u1, &v1);
-                    renderer_textured_rect((float)(sx + 8), (float)(sy - 30),
-                                           14.0f, 14.0f, u0, v0, u1, v1,
-                                           0xFFFFFFFFu, 0);
-                }
-            }
+            if (sx < -50 || sx > 530 || sy < -60 || sy > 330) { continue; }
+            draw_prop(prop, sx, sy);
+            if (g_markers && badge_wanted(prop)) { draw_badge(prop, sx, sy); }
         }
     }
-    renderer_texture_end();
 }
