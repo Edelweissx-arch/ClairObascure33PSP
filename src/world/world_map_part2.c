@@ -1,5 +1,5 @@
 /* ============================================================================
- * world_map_part2.c — видимые невроны: крупный силуэт, метка, указатели.
+ * world_map_part2.c — видимые невроны. В городах (BIO_CITY) врагов нет.
  * ==========================================================================*/
 
 #include <stddef.h>
@@ -35,8 +35,7 @@ static int foe_far(float x, float y, int min_dist)
     float dx, dy;
     for (i = 0; i < WORLD_FOE_MAX; i++) {
         if (!g_foe[i].alive) { continue; }
-        dx = g_foe[i].x - x;
-        dy = g_foe[i].y - y;
+        dx = g_foe[i].x - x; dy = g_foe[i].y - y;
         if (dx < 0) { dx = -dx; }
         if (dy < 0) { dy = -dy; }
         if (dx < (float)min_dist && dy < (float)min_dist) { return 0; }
@@ -54,14 +53,12 @@ static int foe_pick(const TileMap *map, float hx, float hy,
         x = (int)(game_rand() % (unsigned int)map->w);
         y = (int)(game_rand() % (unsigned int)map->h);
         if (!tilemap_walkable(map, x, y)) { continue; }
-        dx = (float)x - hx;
-        dy = (float)y - hy;
+        dx = (float)x - hx; dy = (float)y - hy;
         if (dx < 0) { dx = -dx; }
         if (dy < 0) { dy = -dy; }
         if (dx < 5.0f || dy < 5.0f) { continue; }
         if (!foe_far((float)x, (float)y, 3)) { continue; }
-        *ox = (float)x;
-        *oy = (float)y;
+        *ox = (float)x; *oy = (float)y;
         return 1;
     }
     for (k = 0; k < 10; k++) {
@@ -70,8 +67,7 @@ static int foe_pick(const TileMap *map, float hx, float hy,
         if (x < 1 || y < 1 || x >= map->w - 1 || y >= map->h - 1) { continue; }
         if (!tilemap_walkable(map, x, y)) { continue; }
         if (!foe_far((float)x, (float)y, 1)) { continue; }
-        *ox = (float)x;
-        *oy = (float)y;
+        *ox = (float)x; *oy = (float)y;
         return 1;
     }
     return 0;
@@ -84,23 +80,21 @@ void world_foes_spawn(const TileMap *map, int node)
     int i;
     float fx = 0.0f, fy = 0.0f;
 
-    if (count > WORLD_FOE_MAX) { count = WORLD_FOE_MAX; }
     for (i = 0; i < WORLD_FOE_MAX; i++) {
-        g_foe[i].alive = 0;
-        g_foe[i].respawn = 0;
+        g_foe[i].alive = 0; g_foe[i].respawn = 0;
         g_foe[i].tid = n->enemy_min;
-        g_foe[i].x = 0.0f;
-        g_foe[i].y = 0.0f;
-        g_foe[i].timer = 0;
-        g_foe[i].phase = i * 9;
+        g_foe[i].x = 0.0f; g_foe[i].y = 0.0f;
+        g_foe[i].timer = 0; g_foe[i].phase = i * 9;
     }
+    if (n->biome == BIO_CITY) { return; }
+    if (count > WORLD_FOE_MAX) { count = WORLD_FOE_MAX; }
+
     for (i = 0; i < count; i++) {
         if (!foe_pick(map, 8.0f, 8.0f, &fx, &fy)) { continue; }
         g_foe[i].tid = n->enemy_min +
             (int)(game_rand() %
                   (unsigned int)(n->enemy_max - n->enemy_min + 1));
-        g_foe[i].x = fx;
-        g_foe[i].y = fy;
+        g_foe[i].x = fx; g_foe[i].y = fy;
         g_foe[i].timer = 25 + (int)(game_rand() % 70u);
         g_foe[i].alive = 1;
     }
@@ -120,19 +114,14 @@ void world_foes_update(const TileMap *map, float hero_x, float hero_y,
         if (!f->alive) {
             if (f->respawn > 0) {
                 f->respawn--;
-                if (f->respawn == 0 &&
-                    foe_pick(map, hero_x, hero_y, &fx, &fy)) {
-                    f->x = fx;
-                    f->y = fy;
-                    f->alive = 1;
-                    f->timer = 30;
+                if (f->respawn == 0 && foe_pick(map, hero_x, hero_y, &fx, &fy)) {
+                    f->x = fx; f->y = fy; f->alive = 1; f->timer = 30;
                 }
             }
             continue;
         }
 
-        dx = f->x - hero_x;
-        dy = f->y - hero_y;
+        dx = f->x - hero_x; dy = f->y - hero_y;
         if (dx < 0.9f && dx > -0.9f && dy < 0.9f && dy > -0.9f) {
             f->alive = 0;
             f->respawn = 420;
@@ -150,8 +139,7 @@ void world_foes_update(const TileMap *map, float hero_x, float hero_y,
                 default: nx = (int)f->x; ny = (int)f->y - 1; break;
             }
             if (tilemap_walkable(map, nx, ny)) {
-                f->x = (float)nx;
-                f->y = (float)ny;
+                f->x = (float)nx; f->y = (float)ny;
             }
         }
     }
@@ -169,24 +157,17 @@ static void draw_foe(int tid, int sx, int sy, int phase)
     int x0 = sx - w / 2;
     int y0 = sy - h + 6 - bob;
 
-    renderer_rect((float)(x0 - 1), (float)(sy + 4), (float)(w + 2), 3.0f,
-                  0x70000000u);
-    renderer_rect((float)(x0 - 2), (float)(y0 - 2), (float)(w + 4),
-                  (float)(h + 4), 0xFF0C0E14u);
+    renderer_rect((float)(x0 - 1), (float)(sy + 4), (float)(w + 2), 3.0f, 0x70000000u);
+    renderer_rect((float)(x0 - 2), (float)(y0 - 2), (float)(w + 4), (float)(h + 4), 0xFF0C0E14u);
     renderer_rect((float)x0, (float)y0, (float)w, (float)h, body);
     renderer_rect((float)x0, (float)y0, (float)w, 2.0f, lite);
     renderer_rect((float)x0, (float)(y0 + h - 3), (float)w, 3.0f, dark);
-
-    renderer_rect((float)(x0 + 2), (float)(y0 - 10), (float)(w - 4), 9.0f,
-                  0xFF0C0E14u);
+    renderer_rect((float)(x0 + 2), (float)(y0 - 10), (float)(w - 4), 9.0f, 0xFF0C0E14u);
     renderer_rect((float)(x0 + 3), (float)(y0 - 9), (float)(w - 6), 7.0f, body);
     renderer_rect((float)(x0 + 4), (float)(y0 - 8), 4.0f, 4.0f, 0xFFE8E4D8u);
-    renderer_rect((float)(x0 + w - 8), (float)(y0 - 8), 4.0f, 4.0f,
-                  0xFFE8E4D8u);
+    renderer_rect((float)(x0 + w - 8), (float)(y0 - 8), 4.0f, 4.0f, 0xFFE8E4D8u);
     renderer_rect((float)(x0 + 5), (float)(y0 - 7), 2.0f, 2.0f, 0xFF101014u);
-    renderer_rect((float)(x0 + w - 7), (float)(y0 - 7), 2.0f, 2.0f,
-                  0xFF101014u);
-
+    renderer_rect((float)(x0 + w - 7), (float)(y0 - 7), 2.0f, 2.0f, 0xFF101014u);
     renderer_rect((float)(sx - 4), (float)(y0 - 20), 8.0f, 8.0f, 0xFF0C0E14u);
     renderer_rect((float)(sx - 3), (float)(y0 - 19), 6.0f, 6.0f, 0xFFD2483Fu);
 }
@@ -209,12 +190,8 @@ void world_foes_render(const TileMap *map, int cam_x, int cam_y)
     for (i = 0; i < WORLD_FOE_MAX; i++) {
         if (!g_foe[i].alive) { continue; }
         tilemap_world_to_screen(map, g_foe[i].x, g_foe[i].y, 0.0f, &sx, &sy);
-        sx += cam_x;
-        sy += cam_y;
-        if (sx < -40 || sx > 520 || sy < -60 || sy > 320) {
-            draw_edge(sx, sy);
-            continue;
-        }
+        sx += cam_x; sy += cam_y;
+        if (sx < -40 || sx > 520 || sy < -60 || sy > 320) { draw_edge(sx, sy); continue; }
         draw_foe(g_foe[i].tid, sx, sy, g_foe[i].phase);
     }
 }
