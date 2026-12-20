@@ -1,11 +1,5 @@
 /* ============================================================================
- * battle_system.c — ядро боя: состояние, очередь, действия (часть 1 из 3).
- *
- * ИЗМЕНЕНО: состав партии берётся из story_party_slot() — после финала
- *   Акта I Густава заменяет Версо. Остальная логика не тронута.
- *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/battle/. Обязательны part2, part3, battle_boss_render.
+ * battle_system.c — ядро боя (часть 1 из 3). Рисование и краска удалены.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -22,11 +16,11 @@ static BattleState g_battle;
 static int g_registered = 0;
 
 static const char *COMMAND_NAMES[BCMD_COUNT] = {
-    "ATTACK", "SKILL", "PAINT", "GUARD", "GRADIENT", "FLEE"
+    "ATTACK", "SKILL", "GUARD", "GRADIENT", "FLEE"
 };
 
 static const char *PHASE_NAMES[] = {
-    "NONE", "INTRO", "TURN", "COMMAND", "TARGET", "SKILL", "PAINT",
+    "NONE", "INTRO", "TURN", "COMMAND", "TARGET", "SKILL",
     "RESOLVE", "TELEGRAPH", "REACTION", "ENEMY", "GRADIENT",
     "VICTORY", "DEFEAT"
 };
@@ -108,10 +102,9 @@ void battle_update_numbers(void)
 
 void battle_draw_numbers(void)
 {
-    int i;
+    int i, alpha;
     char buf[16];
     unsigned int c;
-    int alpha;
     for (i = 0; i < FLOATING_NUM_MAX; i++) {
         if (g_battle.numbers[i].life <= 0) { continue; }
         snprintf(buf, sizeof(buf), "%d", g_battle.numbers[i].value);
@@ -137,14 +130,10 @@ void battle_system_init(void)
 
 void battle_system_start(int encounter_id, int is_boss)
 {
-    int i;
-    int level;
-    int count;
-    int id;
+    int i, level, count, id;
 
     battle_system_init();
     memset(&g_battle, 0, sizeof(g_battle));
-    battle_grid_init();
 
     g_battle.active = 1;
     g_battle.phase = BP_INTRO;
@@ -153,9 +142,6 @@ void battle_system_start(int encounter_id, int is_boss)
     g_battle.is_boss = is_boss ? 1 : 0;
     g_battle.encounter_id = encounter_id;
     g_battle.command = BCMD_ATTACK;
-    g_battle.pigment = PIG_OCHRE;
-    g_battle.cursor_x = 0;
-    g_battle.cursor_y = 3;
     g_battle.pending_skill = -1;
 
     level = 3 + game_state_chapter() * 2;
@@ -192,10 +178,7 @@ void battle_system_start(int encounter_id, int is_boss)
 
 void battle_build_order(void)
 {
-    int i;
-    int j;
-    int n = 0;
-    int tmp;
+    int i, j, tmp, n = 0;
     Combatant *a;
     Combatant *b;
 
@@ -225,9 +208,7 @@ void battle_build_order(void)
 
 int battle_check_end(void)
 {
-    int i;
-    int allies = 0;
-    int foes = 0;
+    int i, allies = 0, foes = 0;
 
     for (i = 0; i < g_battle.party_count; i++) {
         if (combatant_is_alive(&g_battle.party[i])) { allies++; }
@@ -253,54 +234,12 @@ int battle_check_end(void)
     return 0;
 }
 
-void battle_apply_grid(void)
-{
-    int ochre = battle_grid_count(PIG_OCHRE, GRID_OWNER_ALLY);
-    int indigo = battle_grid_count(PIG_INDIGO, GRID_OWNER_ENEMY);
-    int verm = battle_grid_count(PIG_VERMILION, GRID_OWNER_ENEMY);
-    int i;
-    int ex;
-    int ey;
-    int healed;
-    int dmg;
-
-    if (ochre > 0) {
-        for (i = 0; i < g_battle.party_count; i++) {
-            healed = combatant_heal(&g_battle.party[i], ochre * 3);
-            if (healed > 0) {
-                battle_spawn_number(300.0f + (float)i * 56.0f, 120.0f,
-                                    healed, 0xFF40FF40u);
-            }
-        }
-    }
-    for (i = 0; i < g_battle.enemy_count; i++) {
-        if (!combatant_is_alive(&g_battle.enemy[i])) { continue; }
-        ex = 20 + i * 62;
-        ey = 44 + (i % 2) * 12;
-        if (indigo > 0) {
-            combatant_add_rupture(&g_battle.enemy[i], indigo * 4);
-            g_battle.enemy[i].mark = 2;
-            battle_spawn_number((float)ex, (float)(ey - 12),
-                                indigo * 4, 0xFF6080FFu);
-        }
-        if (verm > 0) {
-            dmg = verm * 3;
-            g_battle.enemy[i].burn = 2;
-            combatant_damage(&g_battle.enemy[i], dmg);
-            battle_spawn_number((float)ex, (float)(ey - 12), dmg, 0xFFFF6040u);
-        }
-    }
-    battle_grid_tick();
-    battle_grid_gain(1);
-}
-
 void battle_next_turn(void)
 {
     int i;
     g_battle.order_pos++;
     if (g_battle.order_pos >= g_battle.order_count) {
         g_battle.round++;
-        battle_apply_grid();
         for (i = 0; i < g_battle.party_count; i++) {
             combatant_tick_status(&g_battle.party[i]);
         }
@@ -328,8 +267,7 @@ void battle_execute_attack(int target)
 {
     Combatant *self = battle_current();
     Combatant *foe = battle_get(target);
-    int damage;
-    int ei;
+    int damage, ei;
 
     if (self == NULL || foe == NULL) { return; }
     damage = self->might + 6 - foe->defense / 2;
@@ -339,7 +277,6 @@ void battle_execute_attack(int target)
     combatant_add_rupture(foe, 8);
     combatant_add_ap(self, 1);
     combatant_add_gradient(self, 6);
-    battle_grid_gain(1);
     audio_play_sfx(SFX_HIT);
     battle_message("STRIKE");
 
@@ -358,12 +295,9 @@ void battle_execute_skill(int skill_slot, int target)
     Combatant *self = battle_current();
     Combatant *foe;
     const SkillDef *sd;
-    int i;
+    int i, hits, ei, healed;
     int damage = 0;
     int total = 0;
-    int hits;
-    int ei;
-    int healed;
 
     if (self == NULL) { return; }
     if (skill_slot < 0 || skill_slot >= COMBATANT_SKILLS) { return; }
@@ -420,9 +354,7 @@ void battle_execute_gradient(int target)
 {
     Combatant *self = battle_current();
     Combatant *foe = battle_get(target);
-    int tier;
-    int damage;
-    int ei;
+    int tier, damage, ei;
 
     if (self == NULL || foe == NULL) { return; }
     tier = self->gradient / 100;
@@ -459,13 +391,10 @@ void battle_player_command(int command)
     } else if (command == BCMD_SKILL) {
         g_battle.skill_slot = 0;
         g_battle.phase = BP_SKILL;
-    } else if (command == BCMD_PAINT) {
-        g_battle.phase = BP_PAINT;
     } else if (command == BCMD_GUARD) {
         self->guard = 1;
         self->shell = 2;
         combatant_add_ap(self, 2);
-        battle_grid_gain(1);
         audio_play_sfx(SFX_CONFIRM);
         battle_message("GUARD RAISED");
         g_battle.phase = BP_RESOLVE;
