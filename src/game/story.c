@@ -1,13 +1,8 @@
 /* ============================================================================
- * story.c — проигрыватель катсцен и прогресс сюжета.
+ * story.c — Phase 1: пролог и финал Акта I.
  *
- * ЧТО ДЕЛАЕТ:
- *   Пошаговый сценарий: реплика с эффектом печати, пауза, затемнение.
- *   CROSS — допечатать / следующая реплика, CIRCLE — пропустить сцену.
- *   Прогресс пишется в GameState, поэтому переживает save/load.
- *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/game/. Вызывается из world_map.c.
+ * ЛОР: отсчёт экспедиций идёт от СТА. До 33-й ушло 67 экспедиций.
+ *      Густава убивает РЕНУАР, а не Художница.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -39,15 +34,16 @@ static const StoryStep PROLOGUE[] = {
     { SS_TEXT, 0, "", "EVERY YEAR THE PAINTRESS WAKES AND PAINTS ONE NUMBER." },
     { SS_TEXT, 0, "", "EVERYONE OF THAT AGE IS ERASED BEFORE SUNSET." },
     { SS_WAIT, 40, "", "" },
+    { SS_TEXT, 0, "", "THE COUNT BEGAN AT ONE HUNDRED. IT HAS NEVER STOPPED FALLING." },
     { SS_TEXT, 0, "", "THIS YEAR THE NUMBER IS THIRTY-THREE." },
-    { SS_TEXT, 0, "MAELLE", "Thirty-two expeditions left. None came back." },
+    { SS_TEXT, 0, "MAELLE", "Sixty-seven expeditions sailed before us. None came back." },
     { SS_TEXT, 0, "GUSTAVE", "Then we will be the ones who do, little flame." },
     { SS_TEXT, 0, "MAELLE", "You always say that before something breaks." },
     { SS_TEXT, 0, "GUSTAVE", "And you always follow me anyway." },
     { SS_WAIT, 30, "", "" },
     { SS_TEXT, 0, "", "THE THIRTY-THIRD EXPEDITION BOARDS AT DAWN." },
     { SS_TEXT, 0, "LUNE", "Chroma is stable. The canvas will hold our weight." },
-    { SS_TEXT, 0, "GUSTAVE", "Then let's go and end this. For those we lost." },
+    { SS_TEXT, 0, "GUSTAVE", "Then let's go and end this. For the sixty-seven." },
     { SS_FADE_IN, 40, "", "" },
     { SS_TEXT, 0, "", "ACT I - INTO THE PAINT" },
     { SS_END, 0, "", "" }
@@ -60,16 +56,18 @@ static const StoryStep GUSTAVE[] = {
     { SS_TEXT, 0, "MAELLE", "I am not a child any more, Gustave." },
     { SS_TEXT, 0, "GUSTAVE", "I know. That is what frightens me." },
     { SS_WAIT, 30, "", "" },
-    { SS_TEXT, 0, "", "A SHAPE MOVES INSIDE THE CANVAS. IT DOES NOT WALK." },
-    { SS_TEXT, 0, "", "IT PAINTS." },
-    { SS_TEXT, 0, "GUSTAVE", "MAELLE - RUN!" },
+    { SS_TEXT, 0, "", "A MAN IN A BLACK COAT IS ALREADY WAITING FOR THEM." },
+    { SS_TEXT, 0, "", "HE DOES NOT HURRY. HE HAS DONE THIS MANY TIMES." },
+    { SS_TEXT, 0, "RENOIR", "You have carried her far enough. Step aside." },
+    { SS_TEXT, 0, "GUSTAVE", "Maelle - RUN!" },
     { SS_WAIT, 24, "", "" },
-    { SS_TEXT, 0, "", "THE BRUSH PASSES ONCE. THERE IS NO WOUND." },
+    { SS_TEXT, 0, "", "THE CANE MOVES ONCE. THERE IS NO WOUND." },
     { SS_TEXT, 0, "", "THERE IS SIMPLY LESS OF HIM THAN THERE WAS." },
     { SS_TEXT, 0, "MAELLE", "Gustave? GUSTAVE!" },
     { SS_TEXT, 0, "GUSTAVE", "Finish it. Do not carry me back. Carry it forward." },
     { SS_WAIT, 50, "", "" },
-    { SS_TEXT, 0, "", "AND THEN THE COLOUR WHERE HE STOOD IS ONLY GREY." },
+    { SS_TEXT, 0, "RENOIR", "Grief is a colour too. I will take it from you later." },
+    { SS_TEXT, 0, "", "AND THEN THE PLACE WHERE HE STOOD IS ONLY GREY." },
     { SS_TEXT, 0, "LUNE", "Maelle. We have to move. Now." },
     { SS_TEXT, 0, "", "A STRANGER STEPS OUT OF THE GREY AND OFFERS A HAND." },
     { SS_TEXT, 0, "VERSO", "You cannot do this alone. Let me carry the blade." },
@@ -115,10 +113,7 @@ const char *story_act_name(void)
     return (story_act() >= 2) ? "ACT II" : "ACT I";
 }
 
-int story_gustave_alive(void)
-{
-    return (story_act() < 2) ? 1 : 0;
-}
+int story_gustave_alive(void) { return (story_act() < 2) ? 1 : 0; }
 
 int story_party_slot(int slot)
 {
@@ -161,10 +156,7 @@ void story_start(int scene)
     g_active = 1;
 }
 
-int story_active(void)
-{
-    return g_active;
-}
+int story_active(void) { return g_active; }
 
 static void story_finish(void)
 {
@@ -193,13 +185,9 @@ void story_on_world_enter(int node)
     if (g_active) { return; }
     gs = game_state_get();
 
-    if (!gs->hommage_seen) {
-        story_start(STORY_PROLOGUE);
-        return;
-    }
+    if (!gs->hommage_seen) { story_start(STORY_PROLOGUE); return; }
     if (gs->chapter < 2 && node == STORY_NODE_ACT1_GATE) {
         story_start(STORY_GUSTAVE);
-        return;
     }
 }
 
@@ -210,13 +198,9 @@ void story_update(void)
 
     if (!g_active || g_script == NULL) { return; }
     if (g_idx >= g_len) { story_finish(); return; }
-
     s = &g_script[g_idx];
 
-    if (input_pressed(PSP_CTRL_CIRCLE)) {
-        story_finish();
-        return;
-    }
+    if (input_pressed(PSP_CTRL_CIRCLE)) { story_finish(); return; }
 
     switch (s->kind) {
         case SS_TEXT:
@@ -235,25 +219,18 @@ void story_update(void)
             g_tick++;
             if ((g_tick & 1) == 0 && g_reveal < len) { g_reveal++; }
             break;
-
         case SS_WAIT:
             g_timer++;
-            if (g_timer >= s->dur) {
-                g_timer = 0;
-                g_idx++;
-            }
+            if (g_timer >= s->dur) { g_timer = 0; g_idx++; }
             break;
-
         case SS_FADE_OUT:
             g_fade += 1.0f / (float)(s->dur > 0 ? s->dur : 1);
             if (g_fade >= 1.0f) { g_fade = 1.0f; g_idx++; }
             break;
-
         case SS_FADE_IN:
             g_fade -= 1.0f / (float)(s->dur > 0 ? s->dur : 1);
             if (g_fade <= 0.0f) { g_fade = 0.0f; g_idx++; }
             break;
-
         default:
             story_finish();
             break;
@@ -264,9 +241,7 @@ void story_render(void)
 {
     const StoryStep *s;
     char shown[192];
-    int len;
-    int i;
-    int n;
+    int len, i, n;
 
     if (!g_active || g_script == NULL) { return; }
     if (g_idx >= g_len) { return; }
