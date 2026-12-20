@@ -1,19 +1,12 @@
 /* ============================================================================
- * game_state.h — глобальное состояние игры и генератор случайных чисел.
+ * game_state.h — глобальное состояние игры, сцены, флаги, рандом, фейды.
  *
- * ЧТО ТУТ:
- *   Текущая и запрошенная сцена, глава, золото, сложность, счётчик кадров,
- *   маска посещённых узлов (0..31), флаги сюжета/квестов (0..63),
- *   состояние затемнения переходов.
+ * СЦЕНЫ: GS_BOOT (пусто) -> GS_TITLE -> GS_WORLD / GS_BATTLE / GS_MENU.
+ * ФЛАГИ: 0..15 메인-квест, 40..47 сайд-квесты жестралов.
  *
- * ХРАНЕНИЕ:
- *   Всё, кроме fade и frame, сериализуется save_system.c.
- *   Флаги 0..15  — 메인-квест (quest.c)
- *   Флаги 40..47 — сайд-квесты жестралов (npc.c)
- *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   game_state_init() один раз при старте. game_state_update() каждый кадр
- *   (вызывается из scene_manager_update).
+ * API ДЛЯ scene_manager.c:
+ *   game_state_name(id), game_state_set(id), game_state_take_request(),
+ *   game_state_fade_out/in/done/amount, game_state_update().
  * ==========================================================================*/
 
 #ifndef CO_GAME_STATE_H
@@ -23,7 +16,8 @@
 #define GS_VISIT_MAX    32
 
 enum {
-    GS_TITLE = 0,
+    GS_BOOT = 0,
+    GS_TITLE,
     GS_WORLD,
     GS_BATTLE,
     GS_MENU,
@@ -52,7 +46,11 @@ void        game_state_init(void);
 GameState  *game_state_get(void);
 void        game_state_update(void);
 
-void        game_state_request(int state);
+const char *game_state_name(int id);
+void        game_state_set(int id);
+void        game_state_request(int id);
+int         game_state_take_request(void);
+
 int         game_state_chapter(void);
 int         game_state_gold(void);
 void        game_state_add_gold(int amount);
@@ -69,6 +67,7 @@ int          game_rand_range(int lo, int hi);
 
 void        game_state_fade_out(int frames);
 void        game_state_fade_in(int frames);
+int         game_state_fade_done(void);
 float       game_state_fade_amount(void);
 
 #endif
