@@ -1,86 +1,90 @@
 /* ============================================================================
- * tilemap_part2.c — генерация хабов и расстановка плейсхолдеров.
- *
- * ЧТО ДЕЛАЕТ:
- *   Строит карту 32x32: рамка стен, дороги, вода/камень по варианту узла.
- *   Расставляет объекты (деревья, кусты, дома, ворота...) детерминированно
- *   от (x,y,variant) — при повторном входе в узел layout тот же самый.
- *   Центральная площадь оставлена пустой под NPC, прилавки и героя.
- *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/graphics/ рядом с tilemap.c.
+ * tilemap_part2.c — генерация локаций по биомам. Плейсхолдеры под арт.
+ *   variant == BIO_* из world_map.h. Layout детерминирован.
  * ==========================================================================*/
 
 #include <stddef.h>
 #include "tilemap.h"
 
-static unsigned int hub_hash(int x, int y, int v)
+static unsigned int hh(int x, int y, int v)
 {
-    unsigned int h = (unsigned int)(x * 73856093);
-    h ^= (unsigned int)(y * 19349663);
-    h ^= (unsigned int)(v * 83492791);
+    unsigned int h = (unsigned int)x * 73856093u;
+    h ^= (unsigned int)y * 19349663u;
+    h ^= (unsigned int)v * 83492791u;
     h ^= h >> 13;
     h *= 1274126177u;
     h ^= h >> 16;
     return h;
 }
 
-static int in_plaza(int x, int y)
+static int plaza(int x, int y)
 {
     return (x >= 5 && x <= 15 && y >= 5 && y <= 14) ? 1 : 0;
 }
 
 void tilemap_generate_hub(TileMap *map, int variant)
 {
-    int x;
-    int y;
-    int tile;
-    int flags;
-    int prop;
+    int x, y, tile, flags, prop;
     unsigned int h;
+    int ground = TILE_GRASS;
+    int hard = TILE_PATH;
+    int liquid = TILE_WATER;
+    int rough = TILE_STONE;
+    int tree = PROP_TREE;
+    int small = PROP_BUSH;
 
     if (map == NULL) { return; }
+
+    switch (variant) {
+        case 0:  ground = TILE_WOOD;  hard = TILE_STONE; tree = PROP_HOUSE; small = PROP_SIGN; break;
+        case 2:  ground = TILE_SAND;  liquid = TILE_WATER; tree = PROP_REEDS; small = PROP_ROCK; break;
+        case 3:  ground = TILE_STONE; hard = TILE_PATH; tree = PROP_ROCK; small = PROP_BUSH; break;
+        case 4:  ground = TILE_GRASS; hard = TILE_WOOD; tree = PROP_HOUSE; small = PROP_BUSH; break;
+        case 5:  ground = TILE_STONE; hard = TILE_PATH; tree = PROP_ROCK; small = PROP_STUMP; break;
+        case 6:  ground = TILE_GRASS; hard = TILE_SAND; tree = PROP_TREE; small = PROP_BUSH; break;
+        case 7:  ground = TILE_STONE; hard = TILE_PATH; tree = PROP_ROCK; small = PROP_STUMP; break;
+        case 8:  ground = TILE_GRASS; hard = TILE_PATH; tree = PROP_TREE; small = PROP_BUSH; break;
+        case 9:  ground = TILE_STONE; hard = TILE_PATH; liquid = TILE_WATER; tree = PROP_ROCK; small = PROP_STUMP; break;
+        case 10: ground = TILE_SAND;  liquid = TILE_WATER; tree = PROP_REEDS; small = PROP_FLOWERS; break;
+        case 11: ground = TILE_STONE; hard = TILE_PATH; tree = PROP_ROCK; small = PROP_STUMP; break;
+        case 12: ground = TILE_STONE; hard = TILE_PATH; tree = PROP_HOUSE; small = PROP_SIGN; break;
+        case 13: ground = TILE_SAND;  hard = TILE_PATH; tree = PROP_STUMP; small = PROP_FLOWERS; break;
+        case 14: ground = TILE_STONE; hard = TILE_PATH; tree = PROP_ROCK; small = PROP_STUMP; break;
+        default: break;
+    }
+
     tilemap_init(map, 32, 32);
 
     for (y = 0; y < 32; y++) {
         for (x = 0; x < 32; x++) {
-            h = hub_hash(x, y, variant);
-            tile = TILE_GRASS;
+            h = hh(x, y, variant);
+            tile = ground;
             flags = TILE_FLAG_WALK | TILE_FLAG_ENCOUNTER;
             prop = PROP_NONE;
 
             if (x < 2 || x > 29 || y < 2 || y > 29) {
-                tile = TILE_WALL;
-                flags = 0;
-            } else if (x == 16 || y == 16) {
-                tile = TILE_PATH;
-            } else if ((x + y) % 11 == 0) {
-                tile = TILE_PATH;
-            } else if (variant == 1 && x > 19 && y < 12) {
-                tile = TILE_WATER;
-                flags = 0;
+                tile = TILE_WALL; flags = 0;
+            } else if (x == 16 || y == 16 || (x + y) % 11 == 0) {
+                tile = hard;
+            } else if ((variant == 2 || variant == 10) && x > 19 && y < 12) {
+                tile = liquid; flags = 0;
                 if ((h & 3u) == 0u) { prop = PROP_REEDS; }
-            } else if (variant == 2 && x > 18 && y > 18) {
-                tile = TILE_STONE;
-                if ((h & 7u) == 0u) { prop = PROP_ROCK; }
-            } else if (variant >= 7 && (x * 3 + y * 5) % 13 == 0) {
-                tile = TILE_STONE;
+            } else if ((variant == 5 || variant == 11 || variant == 14) &&
+                       x > 18 && y > 18) {
+                tile = rough;
                 if ((h & 7u) == 0u) { prop = PROP_ROCK; }
             } else if ((h % 17u) == 0u) {
-                tile = TILE_FLOWER;
-                prop = PROP_FLOWERS;
+                tile = TILE_FLOWER; prop = PROP_FLOWERS;
             }
 
-            if (tile == TILE_GRASS && !in_plaza(x, y)) {
-                if ((h % 23u) == 0u) { prop = PROP_TREE; }
-                else if ((h % 19u) == 0u) { prop = PROP_BUSH; }
+            if (tile == ground && !plaza(x, y)) {
+                if ((h % 23u) == 0u) { prop = tree; }
+                else if ((h % 19u) == 0u) { prop = small; }
                 else if ((h % 97u) == 0u) { prop = PROP_STUMP; }
             }
-
-            if (variant == 3 && !in_plaza(x, y) && (h % 61u) == 0u &&
-                tile == TILE_GRASS) {
-                tile = TILE_WOOD;
-                prop = PROP_HOUSE;
+            if ((variant == 0 || variant == 4) && !plaza(x, y) &&
+                (h % 61u) == 0u && tile == ground) {
+                tile = TILE_WOOD; prop = PROP_HOUSE;
             }
 
             tilemap_set(map, x, y, tile, 0, flags);
@@ -88,35 +92,31 @@ void tilemap_generate_hub(TileMap *map, int variant)
         }
     }
 
-    /* Площадь: чисто, проходимо, без случайных боёв под ногами NPC. */
     for (y = 6; y <= 13; y++) {
         for (x = 6; x <= 14; x++) {
-            tilemap_set(map, x, y, TILE_GRASS, 0, TILE_FLAG_WALK);
+            tilemap_set(map, x, y, ground, 0, TILE_FLAG_WALK);
             tilemap_prop_set(map, x, y, PROP_NONE);
         }
     }
-    tilemap_set(map, 10, 10, TILE_PATH, 0, TILE_FLAG_WALK);
-    tilemap_set(map, 11, 10, TILE_PATH, 0, TILE_FLAG_WALK);
-    tilemap_set(map, 10, 11, TILE_PATH, 0, TILE_FLAG_WALK);
-    tilemap_set(map, 11, 11, TILE_PATH, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 10, 10, hard, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 11, 10, hard, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 10, 11, hard, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 11, 11, hard, 0, TILE_FLAG_WALK);
 
-    /* Ворота-плейсхолдеры на четырёх выходах. */
-    tilemap_set(map, 3, 16, TILE_PATH, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 3, 16, hard, 0, TILE_FLAG_WALK);
     tilemap_prop_set(map, 3, 16, PROP_GATE);
-    tilemap_set(map, 28, 16, TILE_PATH, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 28, 16, hard, 0, TILE_FLAG_WALK);
     tilemap_prop_set(map, 28, 16, PROP_GATE);
-    tilemap_set(map, 16, 3, TILE_PATH, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 16, 3, hard, 0, TILE_FLAG_WALK);
     tilemap_prop_set(map, 16, 3, PROP_GATE);
-    tilemap_set(map, 16, 28, TILE_PATH, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 16, 28, hard, 0, TILE_FLAG_WALK);
     tilemap_prop_set(map, 16, 28, PROP_GATE);
 
-    /* Сундук и указатель рядом со стартом. */
-    tilemap_set(map, 13, 7, TILE_GRASS, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 13, 7, ground, 0, TILE_FLAG_WALK);
     tilemap_prop_set(map, 13, 7, PROP_CHEST);
-    tilemap_set(map, 7, 12, TILE_GRASS, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 7, 12, ground, 0, TILE_FLAG_WALK);
     tilemap_prop_set(map, 7, 12, PROP_SIGN);
 
-    /* Стартовая точка героя всегда свободна. */
-    tilemap_set(map, 8, 8, TILE_GRASS, 0, TILE_FLAG_WALK);
+    tilemap_set(map, 8, 8, ground, 0, TILE_FLAG_WALK);
     tilemap_prop_set(map, 8, 8, PROP_NONE);
 }
