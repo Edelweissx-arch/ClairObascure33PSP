@@ -1,11 +1,12 @@
 /* ============================================================================
  * game_state.h — глобальное состояние игры, сцены, флаги, рандом, фейды.
  *
- * СЦЕНЫ: GS_BOOT (пусто) -> GS_TITLE -> GS_WORLD / GS_BATTLE / GS_MENU.
+ * СЦЕНЫ: GS_BOOT -> GS_TITLE -> GS_WORLD / GS_BATTLE / GS_MENU / GS_SHOP.
  * ФЛАГИ: 0..15 메인-квест, 40..47 сайд-квесты жестралов.
  *
- * API ДЛЯ scene_manager.c:
+ * API ДЛЯ scene_manager / merchant / title:
  *   game_state_name(id), game_state_set(id), game_state_take_request(),
+ *   game_state_reset_campaign(), game_state_set_chapter(n),
  *   game_state_fade_out/in/done/amount, game_state_update().
  * ==========================================================================*/
 
@@ -22,6 +23,7 @@ enum {
     GS_BATTLE,
     GS_MENU,
     GS_DIALOG,
+    GS_SHOP,
     GS_COUNT
 };
 
@@ -51,6 +53,8 @@ void        game_state_set(int id);
 void        game_state_request(int id);
 int         game_state_take_request(void);
 
+void        game_state_reset_campaign(void);
+void        game_state_set_chapter(int chapter);
 int         game_state_chapter(void);
 int         game_state_gold(void);
 void        game_state_add_gold(int amount);
