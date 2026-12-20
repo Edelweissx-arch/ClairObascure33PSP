@@ -1,8 +1,10 @@
 /* ============================================================================
  * world_map.c — 42 локации, фон за картой, выбор сессии, квест-ворота.
  *
- * УПРАВЛЕНИЕ: SELECT карта, CROSS действие, SQUARE метки, TRIANGLE герой,
- *   L стычка, R босс, START меню, CIRCLE титул.
+ * УПРАВЛЕНИЕ:
+ *   SELECT карта, CROSS действие/говорить, SQUARE метки объектов,
+ *   TRIANGLE смена героя, L стычка, R босс, START меню, CIRCLE титул.
+ *   Взаимодействие смотрит на тайл под ногами И на 4 соседних.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -137,16 +139,11 @@ void world_map_init(void)
 void world_map_new_game(void)
 {
     GameState *gs = game_state_get();
-    int i;
-    gs->chapter = 0;
-    gs->gold = 120;
-    gs->difficulty = 1;
-    gs->playtime_frames = 0;
-    gs->visited = 0;
-    gs->hommage_seen = 0;
-    for (i = 0; i < GS_FLAG_COUNT; i++) { gs->flags[i] = 0; }
+    game_state_reset_campaign();
+    game_state_set_chapter(0);
     merchant_inventory_reset();
     quest_reset();
+    gs->hommage_seen = 0;
     g_node = 0;
     g_built = -1;
     g_session = 1;
@@ -187,12 +184,13 @@ static void world_after_battle(void)
 
 void world_map_enter(void)
 {
-    GameState *gs;
+    int any = 0;
+    int i;
+
     world_map_init();
     save_system_refresh();
 
     if (!g_session) {
-        int any = 0, i;
         for (i = 0; i < SAVE_SLOT_COUNT; i++) {
             if (save_system_exists(i)) { any = 1; }
         }
@@ -212,8 +210,7 @@ void world_map_enter(void)
     world_map_message(world_map_node_name(g_node));
     world_after_battle();
 
-    gs = game_state_get();
-    if (g_node == 21 && gs->chapter < 2 && !story_active()) {
+    if (g_node == 21 && game_state_get()->chapter < 2 && !story_active()) {
         story_start(STORY_GUSTAVE);
     }
 }
@@ -255,39 +252,46 @@ void world_map_start_battle(int boss)
     }
 }
 
+/* Взаимодействие: тайл под ногами + 4 соседних. */
 static void world_interact(void)
 {
+    static const int OX[5] = { 0, 1, -1, 0, 0 };
+    static const int OY[5] = { 0, 0, 0, 1, -1 };
     int tx = (int)(g_hero.x + 0.5f);
     int ty = (int)(g_hero.y + 0.5f);
-    int index, prop;
+    int index, prop, k, px, py;
 
     index = npc_find_near(g_node, tx, ty);
     if (index >= 0) {
         npc_start(index);
-        audio_play_sfx(SFX_CONFIRM);
         return;
     }
     index = merchant_find_near(g_node, tx, ty);
     if (index >= 0) { merchant_open(index); return; }
 
-    prop = tilemap_prop_get(&g_map, tx, ty);
-    if (prop == PROP_CHEST) {
-        tilemap_prop_set(&g_map, tx, ty, PROP_NONE);
-        game_state_add_gold(60);
-        quest_on_chest(g_node);
-        audio_play_sfx(SFX_CHEST);
-        world_map_message("CHEST OPENED  +60 GOLD");
-        return;
-    }
-    if (prop == PROP_SIGN) {
-        world_map_message(quest_hint());
-        audio_play_sfx(SFX_CONFIRM);
-        return;
-    }
-    if (prop == PROP_GATE) {
-        g_travel = 1; g_tindex = 0;
-        audio_play_sfx(SFX_CONFIRM);
-        return;
+    for (k = 0; k < 5; k++) {
+        px = tx + OX[k];
+        py = ty + OY[k];
+        prop = tilemap_prop_get(&g_map, px, py);
+        if (prop == PROP_CHEST) {
+            tilemap_prop_set(&g_map, px, py, PROP_NONE);
+            game_state_add_gold(60);
+            quest_on_chest(g_node);
+            audio_play_sfx(SFX_CHEST);
+            world_map_message("CHEST OPENED  +60 GOLD");
+            return;
+        }
+        if (prop == PROP_SIGN) {
+            world_map_message(quest_hint());
+            audio_play_sfx(SFX_CONFIRM);
+            return;
+        }
+        if (prop == PROP_GATE) {
+            g_travel = 1;
+            g_tindex = 0;
+            audio_play_sfx(SFX_CONFIRM);
+            return;
+        }
     }
     world_map_message("NOTHING TO USE HERE");
 }
@@ -326,12 +330,14 @@ static void world_update_session(void)
         }
         audio_play_sfx(SFX_CONFIRM);
     }
+    if (input_pressed(PSP_CTRL_CIRCLE)) {
+        game_state_request(GS_TITLE);
+    }
 }
 
 static void world_update_travel(void)
 {
     const WorldNode *n = world_map_node(g_node);
-    int i, target;
 
     if (input_pressed(PSP_CTRL_SQUARE)) {
         tilemap_set_markers(!tilemap_markers());
@@ -347,12 +353,7 @@ static void world_update_travel(void)
         audio_play_sfx(SFX_CURSOR);
     }
     if (input_pressed(PSP_CTRL_CROSS)) {
-        target = n->links[g_tindex];
-        for (i = 0; i < n->link_count; i++) {
-            if (quest_node_open(n->links[i])) { target = n->links[i]; break; }
-        }
         world_map_travel(n->links[g_tindex]);
-        (void)target;
     }
     if (input_pressed(PSP_CTRL_CIRCLE) || input_pressed(PSP_CTRL_SELECT)) {
         g_travel = 0;
@@ -447,8 +448,7 @@ void world_map_update(void)
     world_update_walk();
 }
 
-/* --- фон за пределами карты: небо, дальний план, земля, дымка ------------- */
-
+/* Фон за пределами карты: небо, дальний план, земля, дымка. */
 static void world_backdrop(int biome)
 {
     unsigned int top = SKY_TOP[biome];
@@ -456,20 +456,17 @@ static void world_backdrop(int biome)
     unsigned int far = GROUND_FAR[biome];
     unsigned int mid = renderer_mix(far, bot, 90);
     unsigned int near = renderer_mix(far, 0xFF000000u, 30);
-    int i;
-    int h;
     unsigned int seed = (unsigned int)biome * 2654435761u;
+    int i, h;
 
     renderer_rect(0.0f, 0.0f, 480.0f, 272.0f, top);
     renderer_gradient_v(0.0f, 0.0f, 480.0f, 150.0f, top, bot);
 
-    /* дальние силуэты */
     for (i = 0; i < 24; i++) {
         seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
         h = 14 + (int)(seed % 46u);
         renderer_rect((float)(i * 20), (float)(150 - h), 20.0f, (float)h, mid);
     }
-    /* земля до горизонта и ниже — карта не висит в пустоте */
     renderer_rect(0.0f, 150.0f, 480.0f, 122.0f, far);
     renderer_rect(0.0f, 150.0f, 480.0f, 2.0f,
                   renderer_mix(far, 0xFFFFFFFFu, 22));
@@ -477,7 +474,6 @@ static void world_backdrop(int biome)
         renderer_rect(0.0f, (float)(158 + i * 10), 480.0f, 10.0f,
                       renderer_mix(far, near, (i * 255) / 11));
     }
-    /* дымка у горизонта */
     for (i = 0; i < 6; i++) {
         renderer_rect(0.0f, (float)(146 + i * 2), 480.0f, 2.0f,
                       renderer_rgba((int)((bot >> 16) & 0xFFu),
@@ -488,6 +484,8 @@ static void world_backdrop(int biome)
 
 static void world_render_session(void)
 {
+    char slotline[48];
+
     renderer_rect(70.0f, 60.0f, 340.0f, 150.0f, 0xF410121Au);
     renderer_rect_outline(70.0f, 60.0f, 340.0f, 150.0f, 1.0f, 0xFFC9A227u);
     renderer_text_center(72, 2, 0xFFC9A227u, "EXPEDITION 33");
@@ -499,10 +497,10 @@ static void world_render_session(void)
     }
     renderer_text(110, 122, 1,
                   (g_sess_index == 0) ? 0xFFE8E4D8u : 0xFF8C97A3u, "CONTINUE");
-    renderer_text(110, 138, 1, 0xFF5A6068u, save_system_slot_label(g_sess_slot));
-    snprintf(g_msg, 4, "S%d", g_sess_slot + 1);
-    g_msg[0] = '\0';
-    renderer_text_right(392, 122, 1, 0xFFC9A227u, "LEFT RIGHT: SLOT");
+    snprintf(slotline, sizeof(slotline), "SLOT %d: %s", g_sess_slot + 1,
+             save_system_slot_label(g_sess_slot));
+    renderer_text(110, 138, 1, 0xFF5A6068u, slotline);
+    renderer_text_right(392, 122, 1, 0xFFC9A227u, "L/R: SLOT");
 
     if (g_sess_index == 1) {
         renderer_rect(86.0f, 156.0f, 308.0f, 16.0f, 0x6027A2C9u);
@@ -512,7 +510,7 @@ static void world_render_session(void)
                   (g_sess_index == 1) ? 0xFFE8E4D8u : 0xFF8C97A3u,
                   "NEW EXPEDITION");
     renderer_text(110, 176, 1, 0xFF5A6068u, "ERASES CURRENT PROGRESS");
-    renderer_text_center(194, 1, 0xFF8C97A3u, "CROSS: CONFIRM");
+    renderer_text_center(194, 1, 0xFF8C97A3u, "CROSS: CONFIRM   CIRCLE: TITLE");
 }
 
 static void world_render_travel(void)
