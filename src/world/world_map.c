@@ -1,25 +1,26 @@
 /* ============================================================================
- * world_map.c — исследование мира, переходы, энкаунтеры, видимые враги.
+ * world_map.c — исследование мира.
  *
  * ИСПРАВЛЕНО:
- *   1. ЖЁСТКАЯ ОЧИСТКА экрана в начале world_map_render непрозрачным цветом
- *      неба — стирает любые призраки прошлых кадров.
- *   2. Камера округляется до целого пикселя и досхлопывается до нуля.
- *   3. Видимые невроны и указатели за камерой — world_map_part2.c.
+ *   - Камера целочисленная, с мёртвой зоной: на стоянке пиксели не дрожат.
+ *   - Лепестки в мире отключены (мелькание мелких точек убрано).
+ *   - Сюжет Phase 1 подключён: пролог и финал Акта I.
+ *   - Легенда плейсхолдеров; тумблер маркеров — SQUARE в окне карты.
  *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/world/. Обязателен также world_map_part2.c.
- *   SELECT карта, CROSS говорить/красить, SQUARE кисть, TRIANGLE герой,
- *   L стычка, R босс, START меню, CIRCLE титул.
+ * УПРАВЛЕНИЕ:
+ *   SELECT карта (в ней SQUARE — маркеры), CROSS говорить/красить,
+ *   SQUARE кисть, TRIANGLE герой, L стычка, R босс, START меню, CIRCLE титул.
  * ==========================================================================*/
 
 #include <pspctrl.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include "world_map.h"
 #include "npc.h"
 #include "merchant.h"
 #include "../game/game_state.h"
+#include "../game/story.h"
 #include "../battle/battle_system.h"
 #include "../input/input_handler.h"
 #include "../audio/audio_manager.h"
@@ -56,8 +57,10 @@ static TileMap g_map;
 static SpriteInstance g_hero;
 static int g_node = 0;
 static int g_built_node = -1;
-static float g_cam_x = 0.0f;
-static float g_cam_y = 0.0f;
+static float g_cam_fx = 0.0f;
+static float g_cam_fy = 0.0f;
+static int g_cam_x = 0;
+static int g_cam_y = 0;
 static int g_steps = 0;
 static int g_travel = 0;
 static int g_travel_index = 0;
@@ -90,33 +93,19 @@ const char *world_map_node_name(int index)
     return world_map_node(index)->name;
 }
 
-int world_map_current_node(void)
-{
-    return g_node;
-}
-
-int world_map_travel_open(void)
-{
-    return g_travel;
-}
-
-float world_map_hero_x(void)
-{
-    return g_hero.x;
-}
-
-float world_map_hero_y(void)
-{
-    return g_hero.y;
-}
+int world_map_current_node(void) { return g_node; }
+int world_map_travel_open(void) { return g_travel; }
+float world_map_hero_x(void) { return g_hero.x; }
+float world_map_hero_y(void) { return g_hero.y; }
 
 void world_map_init(void)
 {
     if (g_ready) { return; }
+    tilemap_system_init();
     npc_system_init();
     merchant_system_init();
     battle_system_init();
-    tilemap_system_init();
+    story_system_init();
     g_node = 0;
     g_built_node = -1;
     g_travel = 0;
@@ -128,6 +117,12 @@ void world_map_init(void)
     g_ready = 1;
 }
 
+static void camera_snap(void)
+{
+    g_cam_x = (int)(g_cam_fx >= 0.0f ? g_cam_fx + 0.5f : g_cam_fx - 0.5f);
+    g_cam_y = (int)(g_cam_fy >= 0.0f ? g_cam_fy + 0.5f : g_cam_fy - 0.5f);
+}
+
 static void world_build(void)
 {
     const WorldNode *n = world_map_node(g_node);
@@ -137,8 +132,9 @@ static void world_build(void)
     g_hero.x = 8.0f;
     g_hero.y = 8.0f;
     g_hero.dir = DIR_DOWN;
-    g_cam_x = 0.0f;
-    g_cam_y = 0.0f;
+    g_cam_fx = 0.0f;
+    g_cam_fy = 0.0f;
+    camera_snap();
     g_steps = 0;
     g_built_node = g_node;
     game_state_visit(g_node);
@@ -150,9 +146,9 @@ void world_map_enter(void)
     world_map_init();
     if (g_built_node != g_node) { world_build(); }
     g_travel = 0;
-    renderer_petals_reset();
     audio_play_music(MUSIC_MEADOWS);
     world_map_message(world_map_node_name(g_node));
+    story_on_world_enter(g_node);
 }
 
 void world_map_travel(int node)
@@ -163,6 +159,7 @@ void world_map_travel(int node)
     g_travel = 0;
     audio_play_sfx(SFX_CONFIRM);
     world_map_message(world_map_node_name(g_node));
+    story_on_world_enter(g_node);
 }
 
 void world_map_start_battle(int boss)
@@ -197,7 +194,26 @@ static void world_interact(void)
         merchant_open(index);
         return;
     }
-    tilemap_set(&g_map, tx, ty, BRUSH_TILES[g_brush], 0, TILE_FLAG_WALK);
+    if (tilemap_prop_get(&g_map, tx, ty) == PROP_CHEST) {
+        tilemap_prop_set(&g_map, tx, ty, PROP_NONE);
+        game_state_add_gold(60);
+        audio_play_sfx(SFX_CHEST);
+        world_map_message("CHEST OPENED  +60 GOLD");
+        return;
+    }
+    if (tilemap_prop_get(&g_map, tx, ty) == PROP_SIGN) {
+        world_map_message("SIGN: THE CANVAS REMEMBERS EVERY STEP");
+        audio_play_sfx(SFX_CONFIRM);
+        return;
+    }
+    if (tilemap_prop_get(&g_map, tx, ty) == PROP_GATE) {
+        g_travel = 1;
+        g_travel_index = 0;
+        audio_play_sfx(SFX_CONFIRM);
+        return;
+    }
+    tilemap_set(&g_map, tx, ty, BRUSH_TILES[g_brush], 0,
+                TILE_FLAG_WALK | TILE_FLAG_ENCOUNTER);
     audio_play_sfx(SFX_PAINT);
     world_map_message(BRUSH_NAMES[g_brush]);
 }
@@ -205,6 +221,10 @@ static void world_interact(void)
 static void world_update_travel(void)
 {
     const WorldNode *n = world_map_node(g_node);
+    if (input_pressed(PSP_CTRL_SQUARE)) {
+        tilemap_set_markers(!tilemap_markers());
+        audio_play_sfx(SFX_CURSOR);
+    }
     if (n->link_count <= 0) { g_travel = 0; return; }
     if (input_repeat(PSP_CTRL_UP)) {
         g_travel_index = (g_travel_index + n->link_count - 1) % n->link_count;
@@ -230,11 +250,11 @@ static void world_update_walk(void)
     float speed = 0.07f;
     float nx;
     float ny;
-    float target_x;
-    float target_y;
+    float tx;
+    float ty;
     int moving = 0;
-    int tx;
-    int ty;
+    int gx;
+    int gy;
     int sx;
     int sy;
     int foe_tid = -1;
@@ -254,21 +274,21 @@ static void world_update_walk(void)
     if (moving) {
         nx = g_hero.x + dx;
         ny = g_hero.y + dy;
-        if (tilemap_walkable(&g_map, (int)(nx + 0.5f), (int)g_hero.y)) {
+        if (tilemap_walkable(&g_map, (int)(nx + 0.5f), (int)(g_hero.y + 0.5f))) {
             g_hero.x = nx;
         }
-        if (tilemap_walkable(&g_map, (int)g_hero.x, (int)(ny + 0.5f))) {
+        if (tilemap_walkable(&g_map, (int)(g_hero.x + 0.5f), (int)(ny + 0.5f))) {
             g_hero.y = ny;
         }
         g_steps++;
-        if (g_steps >= 120) {
+        if (g_steps >= 130) {
             g_steps = 0;
-            tx = (int)(g_hero.x + 0.5f);
-            ty = (int)(g_hero.y + 0.5f);
-            if ((tilemap_flags_at(&g_map, tx, ty) & TILE_FLAG_ENCOUNTER) &&
-                npc_find_near(g_node, tx, ty) < 0 &&
-                merchant_find_near(g_node, tx, ty) < 0) {
-                if (game_rand_range(0, 9) == 0) {
+            gx = (int)(g_hero.x + 0.5f);
+            gy = (int)(g_hero.y + 0.5f);
+            if ((tilemap_flags_at(&g_map, gx, gy) & TILE_FLAG_ENCOUNTER) &&
+                npc_find_near(g_node, gx, gy) < 0 &&
+                merchant_find_near(g_node, gx, gy) < 0) {
+                if (game_rand_range(0, 11) == 0) {
                     world_map_start_battle(0);
                     return;
                 }
@@ -279,12 +299,13 @@ static void world_update_walk(void)
     sprite_instance_update(&g_hero, moving);
     tilemap_world_to_screen(&g_map, g_hero.x, g_hero.y, 0.0f, &sx, &sy);
 
-    target_x = (float)(240 - sx);
-    target_y = (float)(150 - sy);
-    g_cam_x += (target_x - g_cam_x) * 0.12f;
-    g_cam_y += (target_y - g_cam_y) * 0.12f;
-    if (g_cam_x > -0.02f && g_cam_x < 0.02f) { g_cam_x = 0.0f; }
-    if (g_cam_y > -0.02f && g_cam_y < 0.02f) { g_cam_y = 0.0f; }
+    tx = (float)(240 - sx);
+    ty = (float)(150 - sy);
+    g_cam_fx += (tx - g_cam_fx) * 0.18f;
+    g_cam_fy += (ty - g_cam_fy) * 0.18f;
+    if (g_cam_fx - tx > -0.6f && g_cam_fx - tx < 0.6f) { g_cam_fx = tx; }
+    if (g_cam_fy - ty > -0.6f && g_cam_fy - ty < 0.6f) { g_cam_fy = ty; }
+    camera_snap();
 
     world_foes_update(&g_map, g_hero.x, g_hero.y, &foe_tid);
     if (foe_tid >= 0) {
@@ -315,9 +336,12 @@ static void world_update_walk(void)
 
 void world_map_update(void)
 {
-    renderer_petals_update();
     if (g_msg_timer > 0) { g_msg_timer--; }
 
+    if (story_active()) {
+        story_update();
+        return;
+    }
     if (npc_conversation_active()) {
         npc_update();
         return;
@@ -335,12 +359,12 @@ static void world_render_travel(void)
     int i;
     int y;
 
-    renderer_rect(90.0f, 50.0f, 300.0f, 170.0f, 0xF010121Au);
-    renderer_rect_outline(90.0f, 50.0f, 300.0f, 170.0f, 1.0f, 0xFFC9A227u);
-    renderer_text(106, 62, 2, 0xFFC9A227u, "LA TOILE");
-    renderer_text(106, 86, 1, 0xFF8C97A3u, "TRAVEL TO");
+    renderer_rect(90.0f, 46.0f, 300.0f, 176.0f, 0xF010121Au);
+    renderer_rect_outline(90.0f, 46.0f, 300.0f, 176.0f, 1.0f, 0xFFC9A227u);
+    renderer_text(106, 58, 2, 0xFFC9A227u, "LA TOILE");
+    renderer_text(106, 82, 1, 0xFF8C97A3u, "TRAVEL TO");
     for (i = 0; i < n->link_count; i++) {
-        y = 106 + i * 22;
+        y = 100 + i * 22;
         if (i == g_travel_index) {
             renderer_rect(102.0f, (float)(y - 4), 276.0f, 16.0f, 0x6027A2C9u);
             renderer_text(106, y, 1, 0xFFC9A227u, ">");
@@ -352,7 +376,10 @@ static void world_render_travel(void)
             renderer_text_right(374, y, 1, 0xFF3CA85Au, "SEEN");
         }
     }
-    renderer_text(106, 200, 1, 0xFF5A6068u, "CROSS TRAVEL   CIRCLE CLOSE");
+    renderer_text(106, 186, 1, 0xFF5A6068u, "CROSS TRAVEL   CIRCLE CLOSE");
+    renderer_text(106, 202, 1, 0xFF8C97A3u,
+                  tilemap_markers() ? "SQUARE: MARKERS ON"
+                                    : "SQUARE: MARKERS OFF");
 }
 
 void world_map_render(void)
@@ -360,40 +387,42 @@ void world_map_render(void)
     const WorldNode *n = world_map_node(g_node);
     int sx;
     int sy;
-    int camx = (int)(g_cam_x + 0.5f);
-    int camy = (int)(g_cam_y + 0.5f);
     int tx = (int)(g_hero.x + 0.5f);
     int ty = (int)(g_hero.y + 0.5f);
     int near_npc = npc_find_near(g_node, tx, ty);
     int near_shop = merchant_find_near(g_node, tx, ty);
-    char line[80];
+    char line[96];
 
-    /* ЖЁСТКАЯ ОЧИСТКА: непрозрачный прямоугольник цвета неба
-     * стирает любые призраки и швы прошлых кадров. */
     renderer_rect(0.0f, 0.0f, 480.0f, 272.0f, n->sky_top);
-
     renderer_gradient_v(0.0f, 0.0f, 480.0f, 272.0f, n->sky_top, n->sky_bottom);
-    tilemap_render(&g_map, camx, camy);
-    npc_render_world(&g_map, g_node, camx, camy);
-    merchant_render_world(&g_map, g_node, camx, camy);
-    world_foes_render(&g_map, camx, camy);
+
+    tilemap_render(&g_map, g_cam_x, g_cam_y);
+    npc_render_world(&g_map, g_node, g_cam_x, g_cam_y);
+    merchant_render_world(&g_map, g_node, g_cam_x, g_cam_y);
+    world_foes_render(&g_map, g_cam_x, g_cam_y);
 
     tilemap_world_to_screen(&g_map, g_hero.x, g_hero.y, 0.0f, &sx, &sy);
-    renderer_rect((float)(sx + camx - 10), (float)(sy + camy + 12),
-                  20.0f, 4.0f, 0x60000000u);
+    renderer_rect((float)(sx + g_cam_x - 9), (float)(sy + g_cam_y + 2),
+                  18.0f, 3.0f, 0x60000000u);
     sprite_draw_character(g_hero.character, g_hero.dir, g_hero.frame,
-                          (float)(sx + camx - 16), (float)(sy + camy - 34),
+                          (float)(sx + g_cam_x - 16),
+                          (float)(sy + g_cam_y - 34),
                           1.0f, 0, 0xFFFFFFFFu);
-    renderer_petals_draw();
 
-    renderer_rect(0.0f, 0.0f, 480.0f, 20.0f, 0xC0080A10u);
+    renderer_rect(0.0f, 0.0f, 480.0f, 20.0f, 0xD0080A10u);
     renderer_rect(0.0f, 19.0f, 480.0f, 1.0f, 0xFFC9A227u);
     renderer_text(6, 6, 1, 0xFFE8E4D8u, n->name);
-    snprintf(line, sizeof(line), "ACT %d  FOES %d  GOLD %d",
-             n->act, world_foes_alive_count(), game_state_gold());
+    snprintf(line, sizeof(line), "%s  FOES %d  GOLD %d",
+             story_act_name(), world_foes_alive_count(), game_state_gold());
     renderer_text_right(474, 6, 1, 0xFFC9A227u, line);
 
-    renderer_rect(0.0f, 240.0f, 480.0f, 32.0f, 0xC0080A10u);
+    if (tilemap_markers()) {
+        renderer_rect(0.0f, 226.0f, 480.0f, 12.0f, 0xB0080A10u);
+        renderer_text(6, 228, 1, 0xFF8C97A3u,
+                      "T TREE B BUSH R ROCK F FLWR H HOUSE C CHEST G GATE");
+    }
+
+    renderer_rect(0.0f, 240.0f, 480.0f, 32.0f, 0xD0080A10u);
     renderer_rect(0.0f, 240.0f, 480.0f, 1.0f, 0xFFC9A227u);
     if (near_npc >= 0) {
         snprintf(line, sizeof(line), "CROSS: TALK TO %s", npc_name(near_npc));
@@ -401,7 +430,8 @@ void world_map_render(void)
         snprintf(line, sizeof(line), "CROSS: TRADE WITH %s",
                  merchant_name(near_shop));
     } else {
-        snprintf(line, sizeof(line), "TILE %d,%d  BRUSH %s", tx, ty,
+        snprintf(line, sizeof(line), "TILE %d,%d  %s  BRUSH %s", tx, ty,
+                 tilemap_tile_name(tilemap_get(&g_map, tx, ty)),
                  BRUSH_NAMES[g_brush]);
     }
     renderer_text(6, 246, 1, 0xFF8C97A3u, line);
@@ -411,9 +441,12 @@ void world_map_render(void)
     if (g_travel) { world_render_travel(); }
     if (npc_conversation_active()) { npc_render(); }
 
-    if (g_msg_timer > 0 && g_msg[0] != '\0' && !npc_conversation_active()) {
-        renderer_rect(40.0f, 202.0f, 400.0f, 22.0f, 0xD010121Au);
-        renderer_rect(40.0f, 202.0f, 400.0f, 1.0f, 0xFFC9A227u);
-        renderer_text_center(209, 1, 0xFFE8E4D8u, g_msg);
+    if (g_msg_timer > 0 && g_msg[0] != '\0' &&
+        !npc_conversation_active() && !story_active()) {
+        renderer_rect(40.0f, 200.0f, 400.0f, 22.0f, 0xE010121Au);
+        renderer_rect(40.0f, 200.0f, 400.0f, 1.0f, 0xFFC9A227u);
+        renderer_text_center(207, 1, 0xFFE8E4D8u, g_msg);
     }
+
+    if (story_active()) { story_render(); }
 }
