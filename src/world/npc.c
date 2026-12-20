@@ -1,14 +1,11 @@
 /* ============================================================================
- * npc.c — NPC, разговоры и квесты жестралов.
+ * npc.c — NPC, разговоры, квесты жестралов.
  *
- * ИСПРАВЛЕНО: метка квеста теперь крупный золотой восклицательный знак
- *   с чёрной обводкой и подпрыгиванием — виден издалека на любом фоне.
- *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/world/. CROSS далее, SQUARE принять, TRIANGLE сдать.
+ * ЛОР: отсчёт экспедиций от 100. До 33-й ушло 67. Предыдущая — 34-я.
  * ==========================================================================*/
 
 #include <pspctrl.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include "npc.h"
@@ -41,8 +38,8 @@ static const char *DIALOGS[NPC_DIALOG_COUNT][NPC_DIALOG_LINES] = {
       "MY SISTER WAS THIRTY-THREE. NOW SHE IS PAINT.",
       "GO WEST, EXPEDITIONER. THE MEADOWS REMEMBER YOU.",
       "AND TRY NOT TO BE BRAVE. BE USEFUL." },
-    { "I MARCHED WITH THE THIRTY-FIRST. I CAME BACK ALONE.",
-      "THEIR JOURNALS ARE STILL OUT THERE, IN THE PAINT.",
+    { "I MARCHED WITH THE THIRTY-FOURTH. I CAME BACK ALONE.",
+      "SIXTY-SEVEN CREWS SAILED. THEIR JOURNALS ARE STILL OUT THERE.",
       "BRING ONE HOME AND I WILL PAY WHAT I CAN.",
       "WE OWE THE DEAD THEIR WORDS." },
     { "HA! A LIVING ONE! WITH LEGS! WONDERFUL!",
@@ -53,8 +50,8 @@ static const char *DIALOGS[NPC_DIALOG_COUNT][NPC_DIALOG_LINES] = {
       "OCHRE FOR MERCY. INDIGO FOR SLEEP. VERMILION FOR ANGER.",
       "THE PAINTRESS USES ALL THREE.",
       "SO MUST YOU." },
-    { "I HAVE SEEN THIRTY EXPEDITIONS PASS THIS STONE.",
-      "NONE RETURNED. YET THE STONE IS STILL WARM.",
+    { "THE COUNT STARTED AT ONE HUNDRED. I HAVE WATCHED IT FALL.",
+      "SIXTY-SEVEN EXPEDITIONS PASSED THIS STONE. NONE RETURNED.",
       "DO NOT COUNT YOUR YEARS. COUNT YOUR STEPS.",
       "THAT IS THE ONLY ARITHMETIC THAT MATTERS." },
     { "BRAC KEEPS THE VILLAGE. BRAC KEEPS THE BEAT.",
@@ -73,15 +70,15 @@ static const char *DIALOGS[NPC_DIALOG_COUNT][NPC_DIALOG_LINES] = {
       "SWIM FIRST. THEN FLY. THEN CLIMB. THEN BREAK.",
       "THAT IS THE ORDER OF THE WORLD.",
       "DO NOT ARGUE WITH THE ORDER." },
-    { "THIS FIELD HOLDS THIRTY-THREE FLAGS.",
-      "WE PLANT ONE EACH YEAR. WE NEVER TAKE THEM DOWN.",
-      "THE PAINTRESS COUNTS. SO DO WE.",
+    { "THIS FIELD HOLDS SIXTY-SEVEN FLAGS.",
+      "ONE FOR EVERY CREW THAT SAILED BEFORE YOURS.",
+      "THE PAINTRESS COUNTS DOWN. SO DO WE.",
       "MAKE HER STOP." }
 };
 
 static const NpcQuest QUESTS[NPC_QUEST_COUNT] = {
     { "THE LOST RECORD",     9, 120, "BRING A MUSIC RECORD" },
-    { "WORDS OF THE THIRTY", 8, 160, "BRING AN EXPEDITION JOURNAL" },
+    { "WORDS OF THE FALLEN", 8, 160, "BRING AN EXPEDITION JOURNAL" },
     { "A BRIGHTER PIGMENT",  6, 220, "BRING A CHROMA CATALYST" }
 };
 
@@ -117,9 +114,7 @@ static void npc_status(const char *text)
 
 int npc_find_near(int node, int x, int y)
 {
-    int i;
-    int dx;
-    int dy;
+    int i, dx, dy;
     for (i = 0; i < NPC_COUNT; i++) {
         if (NPCS[i].node != node) { continue; }
         dx = NPCS[i].x - x;
@@ -206,10 +201,7 @@ void npc_start(int index)
     g_status_timer = 0;
 }
 
-int npc_conversation_active(void)
-{
-    return g_active;
-}
+int npc_conversation_active(void) { return g_active; }
 
 void npc_update(void)
 {
@@ -253,7 +245,6 @@ void npc_update(void)
     }
 }
 
-/* Крупный подпрыгивающий золотой "!" с чёрной обводкой. */
 static void draw_quest_marker(int sx, int sy, int accepted)
 {
     int bounce = (int)((game_state_get()->frame / 10u) % 4u);
@@ -270,9 +261,7 @@ static void draw_quest_marker(int sx, int sy, int accepted)
 
 void npc_render_world(const TileMap *map, int node, int cam_x, int cam_y)
 {
-    int i;
-    int sx;
-    int sy;
+    int i, sx, sy, st;
     if (map == NULL) { return; }
     for (i = 0; i < NPC_COUNT; i++) {
         if (NPCS[i].node != node) { continue; }
@@ -281,16 +270,14 @@ void npc_render_world(const TileMap *map, int node, int cam_x, int cam_y)
         sx += cam_x;
         sy += cam_y;
         if (sx < -40 || sx > 520 || sy < -60 || sy > 320) { continue; }
-        renderer_rect((float)(sx - 9), (float)(sy + 12), 18.0f, 4.0f,
+        renderer_rect((float)(sx - 9), (float)(sy + 2), 18.0f, 3.0f,
                       0x60000000u);
         sprite_draw_character(NPCS[i].character, DIR_DOWN, 0,
                               (float)(sx - 16), (float)(sy - 34),
                               1.0f, 0, 0xFFD8D0C0u);
         if (NPCS[i].quest >= 0) {
-            int st = npc_quest_state(NPCS[i].quest);
-            if (st != 2) {
-                draw_quest_marker(sx, sy, st == 1);
-            }
+            st = npc_quest_state(NPCS[i].quest);
+            if (st != 2) { draw_quest_marker(sx, sy, st == 1); }
         }
     }
 }
@@ -300,10 +287,7 @@ void npc_render(void)
     char shown[NPC_LINE_LEN];
     char plate[48];
     const char *text;
-    int len;
-    int i;
-    int quest;
-    int state;
+    int len, i, quest, state;
 
     if (!g_active) { return; }
     text = DIALOGS[NPCS[g_npc].dialog][g_line];
