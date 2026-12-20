@@ -1,11 +1,14 @@
 /* ============================================================================
  * game_state.c — состояние, сцены, флаги, посещения, xorshift, фейды.
  *
- * СЕМАНТИКА ФЕЙДОВ (важно для scene_manager.c):
- *   fade_out(n): режим 1, таймер растёт до n. fade_done() = 1 когда дошёл.
- *   fade_in(n):  режим 2, таймер падает до 0. fade_done() = 1 когда дошёл.
+ * СЕМАНТИКА ФЕЙДОВ (для scene_manager.c):
+ *   fade_out(n): режим 1, таймер растёт до n; fade_done()=1 когда дошёл.
+ *   fade_in(n):  режим 2, таймер падает до 0; fade_done()=1 когда дошёл.
  *   Режим не сбрасывается сам, чтобы fade_done() оставался истинным до
- *   следующего вызова fade_out/fade_in.
+ *   следующего fade_out/fade_in.
+ *
+ * reset_campaign(): обнуляет всё, что сериализуется в сохранение, кроме
+ *   current/requested/fade — используется титулом для «новой игры».
  * ==========================================================================*/
 
 #include <stddef.h>
@@ -15,7 +18,7 @@
 static GameState g_state;
 
 static const char *SCENE_NAMES[GS_COUNT] = {
-    "BOOT", "TITLE", "WORLD", "BATTLE", "MENU", "DIALOG"
+    "BOOT", "TITLE", "WORLD", "BATTLE", "MENU", "DIALOG", "SHOP"
 };
 
 void game_state_init(void)
@@ -65,6 +68,27 @@ int game_state_take_request(void)
     int r = g_state.requested;
     g_state.requested = -1;
     return r;
+}
+
+void game_state_reset_campaign(void)
+{
+    int i;
+    g_state.chapter = 0;
+    g_state.gold = 120;
+    g_state.difficulty = 1;
+    g_state.playtime_frames = 0;
+    g_state.visited = 0;
+    g_state.hommage_seen = 0;
+    for (i = 0; i < GS_FLAG_COUNT; i++) { g_state.flags[i] = 0; }
+    g_state.rng_state = 0x9E3779B9u ^ g_state.frame;
+    if (g_state.rng_state == 0u) { g_state.rng_state = 0x1234567u; }
+}
+
+void game_state_set_chapter(int chapter)
+{
+    if (chapter < 0) { chapter = 0; }
+    if (chapter > 9) { chapter = 9; }
+    g_state.chapter = chapter;
 }
 
 void game_state_update(void)
