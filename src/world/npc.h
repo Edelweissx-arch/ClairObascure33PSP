@@ -1,5 +1,5 @@
 /* ============================================================================
- * npc.h — 30 NPC в 42 локациях, 16 наборов реплик, 3 квеста жестралов.
+ * npc.h — 40 NPC: жители Люмьера, гавань, деревни, боссы-сюжетники.
  * ==========================================================================*/
 
 #ifndef CO_NPC_H
@@ -7,8 +7,8 @@
 
 #include "../graphics/tilemap.h"
 
-#define NPC_COUNT         30
-#define NPC_DIALOG_COUNT  16
+#define NPC_COUNT         40
+#define NPC_DIALOG_COUNT  22
 #define NPC_DIALOG_LINES  4
 #define NPC_LINE_LEN      128
 #define NPC_QUEST_COUNT   3
