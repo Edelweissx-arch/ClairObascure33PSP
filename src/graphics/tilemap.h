@@ -1,35 +1,32 @@
 /* ============================================================================
- * tilemap.h — интерфейс изометрических тайловых карт 2.5D.
+ * tilemap.h — изометрическая карта: тайлы-ромбы 32x16 + слой объектов.
  *
- * ЧТО ТУТ:
- *   Карта до 64x64 клеток. Три массива: тип тайла, высота, флаги.
- *   Проекция "как в Tactics Ogre": ромб 32x16, шаг высоты 8 пикселей.
- *   Атлас тайлов 256x256 в VRAM, 12 типов, генерируются процедурно.
+ * ГЕОМЕТРИЯ:
+ *   Строка r (0..15): d = (r<8)? r : 15-r;  half = 2*d+1;  ширина = 2*half.
+ *   Сумма ширин = 256 = площадь ромба 32x16 -> тайлы стыкуются идеально,
+ *   без щелей и без нахлёста. Никаких дробных координат.
  *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   tilemap_system_init() один раз после renderer_init().
- *   tilemap_init(&map, 32, 32); tilemap_generate_hub(&map, 0);
- *   Каждый кадр: tilemap_render(&map, cam_x, cam_y);
+ * СЛОЙ PROP:
+ *   Плейсхолдеры под будущие текстуры (дерево, куст, дом...). Каждый
+ *   рисуется силуэтом и помечается буквой. Заменяется на арт без изменения
+ *   логики карты.
+ *
+ * ТЕКСТУРЫ:
+ *   tilemap_set_texture_mode(1) переключает отрисовку на атлас 256x256
+ *   (ячейки 32x16, 8 в ряд). Пока атласа нет — режим выключен.
  * ==========================================================================*/
 
 #ifndef CO_TILEMAP_H
 #define CO_TILEMAP_H
 
-#define TILE_W              32
-#define TILE_H              16
-#define TILE_Z_STEP         8
-#define TILEMAP_MAX_W       64
-#define TILEMAP_MAX_H       64
-#define TILEMAP_MAX_CELLS   (TILEMAP_MAX_W * TILEMAP_MAX_H)
-#define TILE_ATLAS_COLS     8
-#define TILE_ATLAS_ROWS     16
+#define TILEMAP_MAX_W   64
+#define TILEMAP_MAX_H   64
+#define TILEMAP_CELLS   (TILEMAP_MAX_W * TILEMAP_MAX_H)
 
-#define TILE_FLAG_WALK       1
-#define TILE_FLAG_ENCOUNTER  2
-#define TILE_FLAG_TRIGGER    4
-#define TILE_FLAG_SECRET     8
+#define TILE_W          32
+#define TILE_H          16
 
-typedef enum {
+enum {
     TILE_VOID = 0,
     TILE_GRASS,
     TILE_STONE,
@@ -43,37 +40,67 @@ typedef enum {
     TILE_PATH,
     TILE_WALL,
     TILE_COUNT
-} TileId;
+};
+
+enum {
+    PROP_NONE = 0,
+    PROP_TREE,
+    PROP_BUSH,
+    PROP_ROCK,
+    PROP_FLOWERS,
+    PROP_HOUSE,
+    PROP_CHEST,
+    PROP_SIGN,
+    PROP_GATE,
+    PROP_REEDS,
+    PROP_STUMP,
+    PROP_COUNT
+};
+
+#define TILE_FLAG_WALK       1
+#define TILE_FLAG_ENCOUNTER  2
+#define TILE_FLAG_BLOCK      4
 
 typedef struct {
-    int           w, h;
-    int           origin_x, origin_y;
-    unsigned char tiles[TILEMAP_MAX_CELLS];
-    unsigned char height[TILEMAP_MAX_CELLS];
-    unsigned char flags[TILEMAP_MAX_CELLS];
+    int w;
+    int h;
+    int origin_x;
+    int origin_y;
+    unsigned char tiles[TILEMAP_CELLS];
+    unsigned char flags[TILEMAP_CELLS];
+    unsigned char prop[TILEMAP_CELLS];
 } TileMap;
 
 void tilemap_system_init(void);
 int  tilemap_system_ready(void);
 
-void tilemap_init(TileMap *m, int w, int h);
-void tilemap_set(TileMap *m, int x, int y, int tile, int height, int flags);
-int  tilemap_get(const TileMap *m, int x, int y);
-int  tilemap_height_at(const TileMap *m, int x, int y);
-int  tilemap_flags_at(const TileMap *m, int x, int y);
-int  tilemap_walkable(const TileMap *m, int x, int y);
-int  tilemap_in_bounds(const TileMap *m, int x, int y);
+void tilemap_init(TileMap *map, int w, int h);
+void tilemap_set(TileMap *map, int x, int y, int tile, int variant, int flags);
+int  tilemap_get(const TileMap *map, int x, int y);
+int  tilemap_flags_at(const TileMap *map, int x, int y);
+int  tilemap_walkable(const TileMap *map, int x, int y);
 
-void tilemap_world_to_screen(const TileMap *m, float wx, float wy, float wz,
-                             int *sx, int *sy);
-void tilemap_screen_to_world(const TileMap *m, int sx, int sy,
+void tilemap_prop_set(TileMap *map, int x, int y, int prop);
+int  tilemap_prop_get(const TileMap *map, int x, int y);
+
+void tilemap_world_to_screen(const TileMap *map, float wx, float wy,
+                             float wz, int *sx, int *sy);
+void tilemap_screen_to_world(const TileMap *map, int sx, int sy,
                              float *wx, float *wy);
-void tilemap_render(const TileMap *m, int cam_x, int cam_y);
-void tilemap_generate_hub(TileMap *m, int variant);
-const char *tilemap_tile_name(int tile);
 
-/* Генерация атласа и отрисовка реализованы в tilemap_part2.c. */
-void tilemap_generate_atlas(void);
-void tilemap_draw_tile(int tile, int sx, int sy, int height, unsigned int tint);
+void tilemap_render(const TileMap *map, int cam_x, int cam_y);
+
+int  tilemap_markers(void);
+void tilemap_set_markers(int on);
+
+int  tilemap_texture_mode(void);
+void tilemap_set_texture_mode(int on);
+void tilemap_tile_uv(int tile, float *u0, float *v0, float *u1, float *v1);
+
+const char *tilemap_tile_name(int tile);
+const char *tilemap_prop_name(int prop);
+
+/* Реализовано в tilemap_part2.c */
+void tilemap_generate_hub(TileMap *map, int variant);
 
 #endif
