@@ -1,20 +1,16 @@
 /* ============================================================================
- * renderer.c — ядро рендерера PSP GU (часть 1 из 2). ФИНАЛЬНАЯ ВЕРСИЯ.
+ * renderer.c — ядро рендерера PSP GU. ФИНАЛЬНОЕ ИСПРАВЛЕНИЕ ДЖИТТЕРА.
  *
- * ИСПРАВЛЕНО КРИТИЧНО (мерцающие квадраты-призраки):
- *   Display-лист GU находится в кэшированной памяти. Без сброса кэша
- *   графическое ядро на реальном PSP читало устаревшие команды прошлых
- *   кадров -> случайные полупрозрачные прямоугольники поверх сцены.
- *   Теперь перед sceGuFinish() выполняется
- *   sceKernelDcacheWritebackRange() по всему листу.
+ * ПРИЧИНА АРТЕФАКТОВ:
+ *   sceGuDrawArray ссылается на массив вершин, GE читает его отложенно.
+ *   Раньше все flush'и кадра использовали один и тот же буфер, и после
+ *   перезаписи уже отправленные примитивы читали чужие данные -> большие
+ *   цветные прямоугольники поверх сцены, разные каждый кадр.
  *
- * ТАКЖЕ В ФАЙЛЕ:
- *   - цвета 0xAARRGGBB конвертируются в GU 0xAABBGGRR централизованно;
- *   - загрузка текстур в VRAM прямой записью процессора (без sceGuCopyImage);
- *   - sceGuTexImage получает указатель VRAM_GPU_BASE + offset.
- *
- * КАК ПОЛЬЗОВАТЬСЯ:
- *   Файл кладётся в src/graphics/. Вторая половина — renderer_part2.c.
+ * РЕШЕНИЕ:
+ *   Арена вершин с последовательным выделением. Каждый flush отправляет
+ *   собственный срез, который до конца кадра НИКТО не перезаписывает.
+ *   Указатель арены сбрасывается только в begin_frame.
  * ==========================================================================*/
 
 #include <pspkernel.h>
@@ -26,10 +22,15 @@
 #define VRAM_CPU_UNCACHED 0x44000000u
 #define VRAM_GPU_BASE     0x04000000u
 
-static unsigned int __attribute__((aligned(16))) g_gu_list[RENDER_LIST_SIZE];
-static RenderVertex __attribute__((aligned(16))) g_vertices[RENDER_MAX_VERTS];
+#define ARENA_VERTS       32768
+#define BATCH_VERTS       2048
 
-static int g_vertex_count = 0;
+static unsigned int __attribute__((aligned(16))) g_gu_list[RENDER_LIST_SIZE];
+static RenderVertex __attribute__((aligned(16))) g_arena[ARENA_VERTS];
+
+static int g_arena_used = 0;
+static int g_batch_start = 0;
+static int g_batch_count = 0;
 static int g_in_frame = 0;
 static int g_tex_active = 0;
 static unsigned int g_tex_offset = VRAM_SPRITE_OFFSET;
@@ -80,14 +81,16 @@ unsigned int renderer_mix(unsigned int a, unsigned int b, int t)
 
 void renderer_flush(void)
 {
-    if (g_vertex_count <= 0) { return; }
-    sceKernelDcacheWritebackRange(
-        g_vertices, (unsigned int)(g_vertex_count * (int)sizeof(RenderVertex)));
+    unsigned int bytes;
+    if (g_batch_count <= 0) { return; }
+    bytes = (unsigned int)(g_batch_count * (int)sizeof(RenderVertex));
+    sceKernelDcacheWritebackRange(&g_arena[g_batch_start], bytes);
     sceGuDrawArray(GU_SPRITES,
                    GU_TEXTURE_32BITF | GU_COLOR_8888 |
                    GU_VERTEX_32BITF | GU_TRANSFORM_2D,
-                   g_vertex_count, NULL, g_vertices);
-    g_vertex_count = 0;
+                   g_batch_count, NULL, &g_arena[g_batch_start]);
+    g_batch_start = g_arena_used;
+    g_batch_count = 0;
 }
 
 static void renderer_push(float x, float y, float w, float h,
@@ -96,15 +99,20 @@ static void renderer_push(float x, float y, float w, float h,
 {
     RenderVertex *a;
     RenderVertex *b;
-    unsigned int gu = to_gu(color);
-    if (g_vertex_count + 2 > RENDER_MAX_VERTS) { renderer_flush(); }
-    a = &g_vertices[g_vertex_count];
-    b = &g_vertices[g_vertex_count + 1];
+    unsigned int gu;
+
+    if (g_batch_count + 2 > BATCH_VERTS) { renderer_flush(); }
+    if (g_arena_used + 2 > ARENA_VERTS) { return; }
+
+    gu = to_gu(color);
+    a = &g_arena[g_arena_used];
+    b = &g_arena[g_arena_used + 1];
     a->u = u0; a->v = v0; a->color = gu;
-    a->x = x;       a->y = y;       a->z = 0.0f;
+    a->x = x;     a->y = y;     a->z = 0.0f;
     b->u = u1; b->v = v1; b->color = gu;
-    b->x = x + w;   b->y = y + h;   b->z = 0.0f;
-    g_vertex_count += 2;
+    b->x = x + w; b->y = y + h; b->z = 0.0f;
+    g_arena_used += 2;
+    g_batch_count += 2;
 }
 
 static void renderer_apply_texture(void)
@@ -212,9 +220,7 @@ void renderer_textured_rect(float x, float y, float w, float h,
     if (!g_ready || !g_in_frame) { return; }
     if (w <= 0.0f || h <= 0.0f) { return; }
     renderer_ensure_texture();
-    if (flip_h) {
-        t = u0; u0 = u1; u1 = t;
-    }
+    if (flip_h) { t = u0; u0 = u1; u1 = t; }
     renderer_push(x, y, w, h, u0, v0, u1, v1, color);
 }
 
@@ -251,8 +257,8 @@ void renderer_upload_image(unsigned int vram_offset, int atlas_w,
                            const unsigned int *pixels)
 {
     volatile unsigned int *base;
-    int y;
-    int x;
+    const unsigned int *src;
+    int y, x;
 
     if (!g_ready) { return; }
     if (pixels == NULL || w <= 0 || h <= 0) { return; }
@@ -260,17 +266,12 @@ void renderer_upload_image(unsigned int vram_offset, int atlas_w,
     if (dx + w > atlas_w) { return; }
 
     base = (volatile unsigned int *)(VRAM_CPU_UNCACHED + vram_offset);
-
     for (y = 0; y < h; y++) {
         volatile unsigned int *row =
             base + (unsigned int)((dy + y) * atlas_w + dx);
-        const unsigned int *src = pixels + (unsigned int)(y * w);
-        for (x = 0; x < w; x++) {
-            row[x] = src[x];
-        }
+        src = pixels + (unsigned int)(y * w);
+        for (x = 0; x < w; x++) { row[x] = src[x]; }
     }
-
-    sceKernelDcacheWritebackRange(g_gu_list, sizeof(g_gu_list));
 }
 
 void renderer_fade(float amount)
@@ -315,10 +316,12 @@ void renderer_vignette(int strength)
 void renderer_init(void)
 {
     if (g_ready) { return; }
-    g_vertex_count = 0;
+    g_arena_used = 0;
+    g_batch_start = 0;
+    g_batch_count = 0;
     g_tex_active = 0;
     g_in_frame = 0;
-    memset(g_vertices, 0, sizeof(g_vertices));
+    memset(g_arena, 0, sizeof(g_arena));
     memset(g_gu_list, 0, sizeof(g_gu_list));
 
     sceGuInit();
@@ -337,11 +340,12 @@ void renderer_init(void)
     sceGuDisable(GU_CULL_FACE);
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_ALPHA_TEST);
-    sceGuShadeModel(GU_SMOOTH);
+    sceGuShadeModel(GU_FLAT);
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     sceGuClearColor(0xFF000000);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
+    sceKernelDcacheWritebackRange(g_gu_list, sizeof(g_gu_list));
     sceGuFinish();
     sceGuSync(0, 0);
     sceDisplayWaitVblankStart();
@@ -354,7 +358,9 @@ void renderer_begin_frame(void)
 {
     if (!g_ready) { return; }
     g_in_frame = 1;
-    g_vertex_count = 0;
+    g_arena_used = 0;
+    g_batch_start = 0;
+    g_batch_count = 0;
     g_tex_active = 0;
     sceGuStart(GU_DIRECT, g_gu_list);
     sceGuDisable(GU_TEXTURE_2D);
@@ -369,8 +375,6 @@ void renderer_end_frame(void)
 {
     if (!g_ready || !g_in_frame) { return; }
     renderer_flush();
-    /* ГЛАВНОЕ: сбросить кэш display-листа ДО отправки ядру,
-     * иначе GE читает команды прошлых кадров = мерцающие призраки. */
     sceKernelDcacheWritebackRange(g_gu_list, sizeof(g_gu_list));
     sceGuFinish();
     sceGuSync(0, 0);
