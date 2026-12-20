@@ -1,5 +1,11 @@
 /* ============================================================================
- * npc.c — NPC и разговоры. Отсчёт экспедиций от 100: до 33-й ушло 67.
+ * npc.c — NPC и разговоры.
+ *
+ * ИСПРАВЛЕНО:
+ *   - Софи (индекс 0) исчезает из мира после гоммажа (hommage_seen).
+ *   - Сюжетная катсцена больше не открывает текстовый диалог поверх себя.
+ *   - Пьерро (жестраль) убран из Люмьера в деревню жестралов.
+ *   - Добавлены жители города и гавани с собственными репликами.
  * ==========================================================================*/
 
 #include <pspctrl.h>
@@ -17,36 +23,46 @@
 #include "../graphics/sprite.h"
 
 static const NpcDef NPCS[NPC_COUNT] = {
-    {  0,  9,  9, "SOPHIE",        0,  0, -1, CHAR_SCIEL },
-    {  1, 10,  9, "GUSTAVE",       2,  1, -1, CHAR_GUSTAVE },
-    {  0, 13, 10, "MARGOT",        0,  2, -1, CHAR_LUNE },
-    {  1, 13, 11, "DOCKMASTER",    2,  3, -1, CHAR_VERSO },
-    {  2,  7,  6, "ELISE",         0,  4, -1, CHAR_LUNE },
-    {  2, 12,  9, "TOULON",        2,  5, -1, CHAR_GUSTAVE },
-    {  5,  8,  8, "MASTER BRAC",   1,  6,  1, CHAR_MONOCO },
-    {  5, 12, 10, "LITTLE TAC",    1,  7,  2, CHAR_MONOCO },
-    {  4, 10, 12, "SISTER VAIL",   0,  8, -1, CHAR_SCIEL },
-    {  7,  9, 10, "ESQUIE",        3,  9, -1, CHAR_GUSTAVE },
-    {  3, 11,  8, "ARCHIVIST REN", 0, 10, -1, CHAR_LUNE },
-    {  6, 12, 11, "CLIFF WARDEN",  2, 11, -1, CHAR_VERSO },
-    {  8, 11, 11, "SERGEANT DUC",  2, 12, -1, CHAR_GUSTAVE },
-    {  5, 16, 12, "GRANDIS OHM",   3, 13, -1, CHAR_GUSTAVE },
-    {  0,  6,  7, "PIERROT",       1, 14,  0, CHAR_MONOCO },
-    { 21, 10,  9, "WIDOW MAREN",   0, 15, -1, CHAR_SCIEL },
-    {  9,  9,  9, "FERRYMAN",      0,  3, -1, CHAR_VERSO },
-    { 10, 10, 10, "GROVE KEEPER",  0,  4, -1, CHAR_LUNE },
-    { 11,  9, 11, "WEEPING MONK",  0,  8, -1, CHAR_SCIEL },
-    { 12, 11,  9, "CAVE DELVER",   2, 11, -1, CHAR_GUSTAVE },
-    { 13, 10,  8, "REEF DIVER",    0, 10, -1, CHAR_LUNE },
-    { 14, 12, 10, "ASH PILGRIM",   0,  8, -1, CHAR_SCIEL },
-    { 15,  9, 10, "LANTERN GIRL",  0,  2, -1, CHAR_MAELLE },
-    { 16, 11, 11, "HOLLOW SCRIBE", 0, 10, -1, CHAR_LUNE },
-    { 17, 10, 10, "DROWNED CANTOR",0,  8, -1, CHAR_SCIEL },
-    { 18, 12,  9, "CROSSING GUARD",2, 11, -1, CHAR_VERSO },
-    { 19,  9,  9, "WHITE HERMIT",  0, 13, -1, CHAR_GUSTAVE },
-    { 20, 11, 10, "GATE USHER",    0, 15, -1, CHAR_LUNE },
-    { 22, 10, 10, "PAINTED SCOUT", 2, 12, -1, CHAR_VERSO },
-    { 41,  9, 10, "LAST WATCHER",  2, 15, -1, CHAR_VERSO }
+    {  0,  9,  9, "SOPHIE",         0,  0, -1, CHAR_SCIEL },
+    {  1, 10,  9, "GUSTAVE",        2,  1, -1, CHAR_GUSTAVE },
+    {  0, 13, 10, "MARGOT",         0,  2, -1, CHAR_LUNE },
+    {  1, 13, 11, "DOCKMASTER",     2,  3, -1, CHAR_VERSO },
+    {  2,  7,  6, "ELISE",          0,  4, -1, CHAR_LUNE },
+    {  2, 12,  9, "TOULON",         2,  5, -1, CHAR_GUSTAVE },
+    {  5,  8,  8, "MASTER BRAC",    1,  6,  1, CHAR_MONOCO },
+    {  5, 12, 10, "LITTLE TAC",     1,  7,  2, CHAR_MONOCO },
+    {  4, 10, 12, "SISTER VAIL",    0,  8, -1, CHAR_SCIEL },
+    {  7,  9, 10, "ESQUIE",         3,  9, -1, CHAR_GUSTAVE },
+    {  3, 11,  8, "ARCHIVIST REN",  0, 10, -1, CHAR_LUNE },
+    {  6, 12, 11, "CLIFF WARDEN",   2, 11, -1, CHAR_VERSO },
+    {  8, 11, 11, "SERGEANT DUC",   2, 12, -1, CHAR_GUSTAVE },
+    {  5, 16, 12, "GRANDIS OHM",    3, 13, -1, CHAR_GUSTAVE },
+    {  5,  6, 12, "PIERROT",        1, 14,  0, CHAR_MONOCO },
+    { 21, 10,  9, "WIDOW MAREN",    0, 15, -1, CHAR_SCIEL },
+    {  9,  9,  9, "FERRYMAN",       0,  3, -1, CHAR_VERSO },
+    { 10, 10, 10, "GROVE KEEPER",   0,  4, -1, CHAR_LUNE },
+    { 11,  9, 11, "WEEPING MONK",   0,  8, -1, CHAR_SCIEL },
+    { 12, 11,  9, "CAVE DELVER",    2, 11, -1, CHAR_GUSTAVE },
+    { 13, 10,  8, "REEF DIVER",     0, 10, -1, CHAR_LUNE },
+    { 14, 12, 10, "ASH PILGRIM",    0,  8, -1, CHAR_SCIEL },
+    { 15,  9, 10, "LANTERN GIRL",   0,  2, -1, CHAR_MAELLE },
+    { 16, 11, 11, "HOLLOW SCRIBE",  0, 10, -1, CHAR_LUNE },
+    { 17, 10, 10, "DROWNED CANTOR", 0,  8, -1, CHAR_SCIEL },
+    { 18, 12,  9, "CROSSING GUARD", 2, 11, -1, CHAR_VERSO },
+    { 19,  9,  9, "WHITE HERMIT",   0, 13, -1, CHAR_GUSTAVE },
+    { 20, 11, 10, "GATE USHER",     0, 15, -1, CHAR_LUNE },
+    { 22, 10, 10, "PAINTED SCOUT",  2, 12, -1, CHAR_VERSO },
+    { 41,  9, 10, "LAST WATCHER",   2, 15, -1, CHAR_VERSO },
+    {  0,  7, 10, "COLETTE",        0, 16, -1, CHAR_LUNE },
+    {  0, 11,  7, "BRUN",           0, 17, -1, CHAR_GUSTAVE },
+    {  0,  9, 12, "ODETTE",         0, 18, -1, CHAR_SCIEL },
+    {  0, 12, 12, "FATHER ILLIC",   0, 19, -1, CHAR_VERSO },
+    {  0,  6, 10, "NANON",          0, 20, -1, CHAR_SCIEL },
+    {  0, 10,  6, "RECORDER VESS",  2, 21, -1, CHAR_LUNE },
+    {  1,  8, 10, "ROPEMAN DED",    0, 17, -1, CHAR_GUSTAVE },
+    {  1, 12,  8, "WIDOW ASHE",     0, 18, -1, CHAR_SCIEL },
+    {  1,  9, 12, "BOY TIMO",       0, 20, -1, CHAR_MAELLE },
+    {  1, 13,  9, "CUSTOMS CLERK",  2, 21, -1, CHAR_VERSO }
 };
 
 static const char *DIALOGS[NPC_DIALOG_COUNT][NPC_DIALOG_LINES] = {
@@ -65,7 +81,7 @@ static const char *DIALOGS[NPC_DIALOG_COUNT][NPC_DIALOG_LINES] = {
     { "THE HARBOUR TAKES MORE THAN IT GIVES.",
       "ONE SHIP LEFT. THE REST ARE NAMES ON A HULL.",
       "CROSS TO THE MEADOWS WHEN YOU ARE READY.",
-      "AND DO NOT LOOK BACK AT THE GREY." },
+      "DO NOT LOOK BACK AT THE GREY." },
     { "THE MEADOWS ARE QUIET. TOO QUIET.",
       "NEVRONS WALK HERE NOW. THEY DO NOT SLEEP.",
       "THE WATER TO THE EAST HOLDS A JOURNAL.",
@@ -113,7 +129,31 @@ static const char *DIALOGS[NPC_DIALOG_COUNT][NPC_DIALOG_LINES] = {
     { "THE COUNT STARTED AT ONE HUNDRED.",
       "SIXTY-SEVEN PASSED THIS STONE.",
       "DO NOT COUNT YEARS. COUNT STEPS.",
-      "MAKE HER STOP." }
+      "MAKE HER STOP." },
+    { "THE SQUARE IS QUIET TODAY. TOO QUIET.",
+      "MY DAUGHTER TURNED THIRTY-THREE IN SPRING.",
+      "SHE KEEPS JOKING ABOUT IT. I DO NOT.",
+      "WHEN THE LIGHT COMES, HOLD SOMEONE'S HAND." },
+    { "I BAKE BREAD. THE COUNT TAKES BAKERS TOO.",
+      "SIXTY-SEVEN SHIPS LEFT. NOT ONE RETURNED.",
+      "IF YOU GO, EAT FIRST. THE PAINT IS COLD.",
+      "BRING BACK A STORY. ANY STORY." },
+    { "THEY SAY THE CANVAS KEEPS WHAT IT TAKES.",
+      "I LEAVE A CUP OUT FOR MY BROTHER.",
+      "IF YOU MEET HIM IN THERE, TELL HIM I WAIT.",
+      "TELL HIM THE SOUP IS STILL WARM." },
+    { "WE PRAY TO NO ONE NOW. THE NUMBER IS OUR GOD.",
+      "IT FALLS EACH YEAR AND WE CALL IT MERCY.",
+      "GO AND BE THE FIRST BAD NEWS SHE EVER GETS.",
+      "THAT IS A HOLY KIND OF SPITE." },
+    { "CHILDREN DRAW ON THE WALLS AGAIN.",
+      "THEY PAINT SHIPS. SILLY, LOVELY SHIPS.",
+      "MAYBE ONE OF THEM WILL BE TRUE.",
+      "MAYBE YOURS." },
+    { "I WRITE THE NAMES OF EVERY CREW.",
+      "SIXTY-SEVEN PAGES OF NAMES. YOURS IS NEXT.",
+      "DO NOT MAKE ME CLOSE YOUR PAGE EARLY.",
+      "COME BACK AND I WILL LEAVE IT OPEN." }
 };
 
 static const NpcQuest QUESTS[NPC_QUEST_COUNT] = {
@@ -129,6 +169,12 @@ static const char *ROLE_NAMES[4] = {
 static int g_active = 0, g_npc = -1, g_line = 0, g_reveal = 0, g_timer = 0;
 static char g_status[64];
 static int g_status_timer = 0;
+
+static int npc_is_gone(int index)
+{
+    if (index == 0) { return game_state_get()->hommage_seen; }
+    return 0;
+}
 
 void npc_system_init(void)
 {
@@ -148,6 +194,7 @@ int npc_find_near(int node, int x, int y)
     int i, dx, dy;
     for (i = 0; i < NPC_COUNT; i++) {
         if (NPCS[i].node != node) { continue; }
+        if (npc_is_gone(i)) { continue; }
         dx = NPCS[i].x - x; dy = NPCS[i].y - y;
         if (dx < 0) { dx = -dx; }
         if (dy < 0) { dy = -dy; }
@@ -221,14 +268,26 @@ const char *npc_quest_hint(int q)
 
 void npc_start(int index)
 {
+    int scene = -1;
+
     if (index < 0 || index >= NPC_COUNT) { return; }
+    if (npc_is_gone(index)) { return; }
+
+    quest_on_talk(NPCS[index].node, index);
+
+    if (index == 0 && !game_state_get()->hommage_seen) { scene = STORY_SOPHIE; }
+    if (index == 1 && quest_milestone(0) && !quest_milestone(1)) {
+        scene = STORY_DEPART;
+    }
+    if (scene >= 0) {
+        /* Катсцена вместо разговора: диалог поверх не открывается. */
+        story_start(scene);
+        return;
+    }
+
     g_npc = index; g_line = 0; g_reveal = 0; g_timer = 0; g_active = 1;
     g_status[0] = '\0'; g_status_timer = 0;
-    quest_on_talk(NPCS[index].node, index);
-    if (index == 0 && !story_active()) { story_start(STORY_SOPHIE); }
-    if (index == 1 && quest_milestone(0) && !quest_milestone(1)) {
-        story_start(STORY_DEPART);
-    }
+    audio_play_sfx(SFX_CONFIRM);
 }
 
 int npc_conversation_active(void) { return g_active; }
@@ -288,6 +347,7 @@ void npc_render_world(const TileMap *map, int node, int cam_x, int cam_y)
     if (map == NULL) { return; }
     for (i = 0; i < NPC_COUNT; i++) {
         if (NPCS[i].node != node) { continue; }
+        if (npc_is_gone(i)) { continue; }
         tilemap_world_to_screen(map, (float)NPCS[i].x, (float)NPCS[i].y,
                                 0.0f, &sx, &sy);
         sx += cam_x; sy += cam_y;
